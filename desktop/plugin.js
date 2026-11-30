@@ -818,6 +818,22 @@ function loadPrefs() {
     applyPref(SESSION_ORDER_KEY, store?.get?.(SESSION_ORDER_KEY, {}))
     applyPref(SESSION_SORT_KEY, store?.get?.(SESSION_SORT_KEY, {}))
     applyPref(SESSION_GROUPS_KEY, store?.get?.(SESSION_GROUPS_KEY, {}))
+    // Which profiles have already carried hand-made chrome onto projects. A
+    // plain `{profile: true}` map; anything else reads as "not yet".
+    {
+      const raw = store?.get?.(PROJECT_GROUPS_MIGRATED_KEY, {})
+      const migrated = {}
+
+      if (raw && typeof raw === 'object') {
+        for (const [profile, done] of Object.entries(raw)) {
+          if (profile && done === true) {
+            migrated[String(profile)] = true
+          }
+        }
+      }
+
+      projectGroupsMigrated = migrated
+    }
     applyPref(HIDDEN_KEY, store?.get?.(HIDDEN_KEY, {}))
     applyPref(APROPOS_KEY, store?.get?.(APROPOS_KEY, {}))
     expandedProfiles = normalizeExpanded(store?.get?.(EXPANDED_KEY, {}))
@@ -1220,6 +1236,394 @@ function profileSessionGroups(state, profile) {
   }
 }
 
+// ── project boxes (2.4.0: groups ARE projects) ──────────────────────────────
+//
+// the user, 2026-11-30: "Make sure the groups are mirrored from the actual desktop,
+// rather than creating different types of groups." The desktop has ONE session
+// grouping — the backend project tree (`projects.tree`) — so the pane derives
+// its boxes from that tree instead of authoring membership by hand. This section
+// is the pure half: tree → `{groups, members, order, collapsed}`. Chrome (the
+// colour, the collapse, the display order and the `apropos` mark) is the only
+// thing the store still owns, and it is keyed by PROJECT ID now.
+//
+// The document key and shape do NOT change: `messenger-session-groups-v1` is
+// what Personae Mobile renders, so writing the same shape from the tree is what
+// keeps the phone and the desktop agreeing with no phone change at all. The pane
+// is the WRITER of that document, never the author of its membership.
+
+const NO_PROJECT_ID = '__no_project__'
+const NO_PROJECT_LABEL = 'Home'
+/** Which profiles have already carried their hand-made chrome onto projects.
+ *  One-shot per profile, so a legacy group is never replayed after the first
+ *  tree read (the derived document IS the migration's result). Device-local:
+ *  the document itself is what syncs, and a second machine sees it already
+ *  keyed by project id. */
+const PROJECT_GROUPS_MIGRATED_KEY = 'messenger-project-groups-migrated-v1'
+let projectGroupsMigrated = {}
+/** Project id → the cwd `session.workspace.move` needs, per profile. Filled from
+ *  the same tree read that derives the boxes, so the "Move to project" verb
+ *  never has to guess a path. */
+let projectCwds = {}
+
+/** The tree as boxes: `{id, label, cwd, isNoProject, lastActive, sessionIds}`,
+ *  deduped, with Home forced LAST. The backend puts Home first and omits it when
+ *  empty; the pane always draws it last and always draws it, because it is the
+ *  one box the user cannot create, rename or delete. Pure. */
+function projectTreeNodes(tree) {
+  const out = []
+  const seen = new Set()
+
+  for (const raw of Array.isArray(tree?.projects) ? tree.projects : []) {
+    const id = String(raw?.id || '')
+
+    if (!id || seen.has(id)) {
+      continue
+    }
+
+    seen.add(id)
+    out.push({
+      cwd: String(raw?.path || raw?.repos?.[0]?.path || ''),
+      id,
+      isNoProject: id === NO_PROJECT_ID || raw?.isNoProject === true,
+      label: String(raw?.label || (id === NO_PROJECT_ID ? NO_PROJECT_LABEL : id)),
+      lastActive: Number(raw?.lastActive) || 0,
+      sessionIds: (Array.isArray(raw?.sessionIds) ? raw.sessionIds : []).map(String).filter(Boolean)
+    })
+  }
+
+  const home =
+    out.find(node => node.isNoProject) || {
+      cwd: '',
+      id: NO_PROJECT_ID,
+      isNoProject: true,
+      label: NO_PROJECT_LABEL,
+      lastActive: 0,
+      sessionIds: []
+    }
+
+  return [...out.filter(node => node !== home && !node.isNoProject), home]
+}
+
+/** Which project owns each loaded ROW. The backend serves session ids as the
+ *  sessions had them when the tree was built, and a compaction mints a fresh tip
+ *  since — so a row is claimed when ANY id in its lineage (`id`, `resolved_id`,
+ *  `_lineage_root_id`, `_lineage_ids`) is one of the project's `sessionIds`.
+ *  Never a raw string compare: that bug has bitten this file before. Pure. */
+function projectClaims(nodes, sessions) {
+  const claims = new Map(nodes.map(node => [node.id, new Set(node.sessionIds)]))
+  const byProject = {}
+  const owner = {}
+
+  for (const session of Array.isArray(sessions) ? sessions : []) {
+    const key = String(session?.id || '')
+
+    if (!key) {
+      continue
+    }
+
+    let hit = ''
+
+    for (const node of nodes) {
+      const ids = claims.get(node.id)
+
+      for (const id of rowIdentities(session)) {
+        if (ids.has(id)) {
+          hit = node.id
+
+          break
+        }
+      }
+
+      if (hit) {
+        break
+      }
+    }
+
+    if (hit) {
+      owner[key] = hit
+      byProject[hit] = [...(byProject[hit] || []), key]
+    }
+  }
+
+  return { byProject, owner }
+}
+
+/** Carry one legacy hand-made group's chrome onto a project. The rule, from the
+ *  brief: exactly one project among its old members → that project; several →
+ *  the project of the MAJORITY, ties to the project of the most recently active
+ *  member; none → the group simply disappears (its sessions are drawn in their
+ *  real box anyway). Mutates the `chrome` map and `order` list on purpose —
+ *  they are the two pieces of state the caller then renders. Pure otherwise. */
+function carryLegacyChrome({ chrome, legacy, nodes, old, order, owner, sessions }) {
+  const nodeOf = id => nodes.find(node => node.id === id) || null
+  const rowFor = storedId =>
+    (Array.isArray(sessions) ? sessions : []).find(row => rowIdentities(row).has(String(storedId))) || null
+
+  for (const group of legacy) {
+    if (!group?.id || chrome.has(group.id)) {
+      continue
+    }
+
+    const tally = new Map()
+    const activity = new Map()
+
+    for (const [storedId, groupId] of Object.entries(old.members)) {
+      if (groupId !== group.id) {
+        continue
+      }
+
+      const row = rowFor(storedId)
+      // Resolve through the ROW's identity set (the owner map was built that
+      // way), then through the tree's own claim for the stored id. A member
+      // whose row is gone still lands if the tree itself still claims it.
+      let target = row ? owner[String(row.id)] || '' : ''
+
+      if (!target) {
+        const holder = nodes.find(node => node.sessionIds.includes(String(storedId)))
+
+        target = holder?.id || ''
+      }
+
+      if (!target) {
+        continue
+      }
+
+      tally.set(target, (tally.get(target) || 0) + 1)
+
+      const when = Number(row?.last_active || row?.started_at) || Number(nodeOf(target)?.lastActive) || 0
+
+      activity.set(target, Math.max(activity.get(target) || 0, when))
+    }
+
+    if (!tally.size) {
+      continue
+    }
+
+    let best = ''
+    let count = -1
+
+    for (const [project, hits] of tally) {
+      if (hits > count) {
+        best = project
+        count = hits
+      }
+    }
+
+    // A tie goes to the project of the most recently active MEMBER — only among
+    // the projects that actually tie, so a busy third project cannot decide.
+    const tied = [...tally.entries()].filter(([, hits]) => hits === count).map(([project]) => project)
+
+    if (tied.length > 1) {
+      best = tied.slice().sort((a, b) => (activity.get(b) || 0) - (activity.get(a) || 0))[0] || best
+    }
+
+    const target = best
+
+    if (!target || chrome.has(target)) {
+      continue
+    }
+
+    chrome.set(target, {
+      apropos: group.apropos === true,
+      color: PROFILE_SWATCHES.includes(String(group.color || '')) ? String(group.color) : null,
+      collapsed: old.collapsed.includes(group.id),
+      order: old.order.indexOf(group.id)
+    })
+
+    if (!order.includes(target)) {
+      order.push(target)
+    }
+  }
+}
+
+/** Tree + the stored document → the document the tree says it should be. Pure,
+ *  so the harness pins the membership, the Home-last rule, the chrome carry and
+ *  the one-shot migration without a DOM.
+ *
+ *  Returns `null` when the tree is unreadable: an empty answer must never wipe
+ *  the boxes a user can still see. */
+function deriveProjectGroups({ migrated = false, sessions, slice, tree }) {
+  const projects = Array.isArray(tree?.projects) ? tree.projects : []
+
+  if (!projects.length) {
+    return null
+  }
+
+  const nodes = projectTreeNodes(tree)
+  const { byProject, owner } = projectClaims(nodes, sessions)
+  const known = new Set(nodes.map(node => node.id))
+  const old = {
+    collapsed: Array.isArray(slice?.collapsed) ? slice.collapsed.map(String) : [],
+    groups: Array.isArray(slice?.groups) ? slice.groups : [],
+    members: slice?.members && typeof slice.members === 'object' ? slice.members : {},
+    order: Array.isArray(slice?.order) ? slice.order.map(String) : []
+  }
+  const chrome = new Map()
+  const legacy = []
+
+  for (const group of old.groups) {
+    const id = String(group?.id || '')
+
+    if (!id) {
+      continue
+    }
+
+    if (known.has(id)) {
+      chrome.set(id, {
+        apropos: group.apropos === true,
+        collapsed: old.collapsed.includes(id),
+        color: PROFILE_SWATCHES.includes(String(group.color || '')) ? String(group.color) : null,
+        order: old.order.indexOf(id)
+      })
+    } else if (!migrated) {
+      legacy.push(group)
+    }
+  }
+
+  // Saved order first (the user's own arrangement), then backend order for
+  // everything the saved order has never seen — a new project lands at the end
+  // of the boxes rather than jumping to the top.
+  const order = []
+
+  if (!migrated) {
+    carryLegacyChrome({ chrome, legacy, nodes, old, order, owner, sessions })
+  }
+
+  for (const id of old.order) {
+    if (known.has(id) && !order.includes(id)) {
+      order.push(id)
+    }
+  }
+
+  for (const node of nodes) {
+    if (!order.includes(node.id)) {
+      order.push(node.id)
+    }
+  }
+
+  const groups = order.map(id => {
+    const node = nodes.find(entry => entry.id === id)
+    const held = chrome.get(id) || {}
+
+    return { apropos: held.apropos === true, color: held.color || null, id, name: node?.label || id }
+  })
+  const collapsed = order.filter(id => chrome.get(id)?.collapsed === true)
+  const members = {}
+
+  for (const id of order) {
+    for (const rowId of (byProject[id] || []).slice().sort()) {
+      members[rowId] = id
+    }
+  }
+
+  return { collapsed, groups, members, order }
+}
+
+/** The document the pane would WRITE vs the one it has. Deep and stable: groups
+ *  and members are compared in sorted order, so a tree that reorders two
+ *  projects without changing a membership does not rewrite the phone's
+ *  document on every poll. Pure. */
+function sameProjectGroups(left, right) {
+  const canon = value =>
+    JSON.stringify({
+      collapsed: [...new Set((value?.collapsed || []).map(String))].sort(),
+      groups: (value?.groups || [])
+        .map(group => [String(group.id), String(group.name || ''), String(group.color || ''), group.apropos === true])
+        .sort(),
+      members: Object.entries(value?.members || {})
+        .map(([session, project]) => [String(session), String(project)])
+        .sort(),
+      order: (value?.order || []).map(String)
+    })
+
+  return canon(left) === canon(right)
+}
+
+/** Remember where each project lives, so a move has a cwd to hand over. */
+function rememberProjectCwds(profile, tree) {
+  const key = String(profile)
+  const map = { ...(projectCwds[key] || {}) }
+
+  for (const node of projectTreeNodes(tree)) {
+    if (node.cwd) {
+      map[node.id] = node.cwd
+    }
+  }
+
+  projectCwds = { ...projectCwds, [key]: map }
+}
+
+function projectCwdFor(profile, projectId) {
+  return projectCwds[String(profile || '')]?.[String(projectId || '')] || ''
+}
+
+function projectGroupsMigratedFor(profile) {
+  return projectGroupsMigrated[String(profile || '')] === true
+}
+
+function markProjectGroupsMigrated(profile) {
+  const key = String(profile || '')
+
+  if (!key || projectGroupsMigrated[key] === true) {
+    return
+  }
+
+  projectGroupsMigrated = { ...projectGroupsMigrated, [key]: true }
+  persist(PROJECT_GROUPS_MIGRATED_KEY, projectGroupsMigrated)
+}
+
+/** Recompute every readable profile's document and write ONCE, only when
+ *  something actually changed. Called on the same poll as the session load
+ *  (see MessengerPane) — a write per poll is a document that never settles and
+ *  a phone that re-syncs forever. Returns whether anything was written. */
+function syncProjectGroups({ byProfile, trees }) {
+  let next = sessionGroups
+  let changed = false
+
+  for (const [profile, tree] of Object.entries(trees || {})) {
+    if (!tree) {
+      continue
+    }
+
+    rememberProjectCwds(profile, tree)
+
+    const migrated = projectGroupsMigratedFor(profile)
+    const slice = deriveProjectGroups({
+      migrated,
+      sessions: byProfile?.[profile] || [],
+      slice: profileSessionGroups(next, profile),
+      tree
+    })
+
+    if (!slice) {
+      continue
+    }
+
+    if (sameProjectGroups(slice, profileSessionGroups(next, profile))) {
+      // The stored document is already what the tree says — nothing to write,
+      // and the migration (if it was due) is now known to be a no-op.
+      markProjectGroupsMigrated(profile)
+
+      continue
+    }
+
+    next = { ...next, [String(profile)]: slice }
+    changed = true
+  }
+
+  if (changed) {
+    writeSessionGroups(next)
+
+    for (const profile of Object.keys(trees)) {
+      if (next[String(profile)]) {
+        markProjectGroupsMigrated(profile)
+      }
+    }
+  }
+
+  return changed
+}
+
 /** Sessions the pane just took OUT of a group: dragged out, unfiled from the
  *  menu, or freed by deleting the group. "Removed from the group" is only half
  *  an answer — the other half is that the session is now in the SINGLE list,
@@ -1614,8 +2018,8 @@ function deleteSessionGroup(profile, id) {
  *  It used to pass the group id ALONE, which landed in the session slot while
  *  `groupId` arrived undefined — the menu looked live and filed nothing at all.
  *  The reviewer, 2026-10-10: "moving sessions to groups isn't working". */
-function sessionMoveTarget(storedId, groupId) {
-  return { groupId: groupId == null ? null : String(groupId), sessionId: String(storedId) }
+function sessionMoveTarget(storedId, projectId) {
+  return { projectId: projectId == null ? null : String(projectId), sessionId: String(storedId) }
 }
 
 /** Which sessions a "Move to group" click moves: the clicked one, or the whole
@@ -2518,18 +2922,19 @@ function dropAction(drag, target) {
     const here = drag.group || ''
 
     if (onto && onto !== here) {
-      return { group: onto, ids: [drag.id], kind: 'sessionFile', profile: drag.profile }
+      // 2.4.0: a box is a desktop PROJECT, so this drop is a real workspace
+      // move (`session.workspace.move`), not a write to the box document.
+      // Home is refused: it is the bucket for sessions with no project, so
+      // there is nothing to move TO — and the heading says so while hovered
+      // (see SessionGroupHeading's dropRefused).
+      return onto === NO_PROJECT_ID
+        ? { group: onto, ids: [drag.id], kind: 'projectRefused', profile: drag.profile }
+        : { group: onto, ids: [drag.id], kind: 'sessionFile', profile: drag.profile }
     }
 
-    // Off the group entirely: a grouped session dropped on the plain list LEAVES
-    // its group. The anonymous block is the absence of a group — there is no box
-    // attribute to read — so the ROW it lands on is what says "not in a group".
-    // The reviewer, 2026-10-10: "moving a session out of a group should remove them from
-    // the group and into the single sessions list."
-    if (!onto && here && target.session && target.profile === drag.profile) {
-      return { group: null, ids: [drag.id], kind: 'sessionFile', profile: drag.profile }
-    }
-
+    // A grouped session dropped on the plain list used to LEAVE its group.
+    // There is nowhere to leave a project TO (the cwd is the project), so the
+    // only meaningful drop left is a re-order.
     return target.session && target.session !== drag.id && target.profile === drag.profile
       ? {
           id: drag.id,
@@ -5009,9 +5414,10 @@ async function aproposGroupSession(profile, groupId, label, sessions) {
     const childId = String(res?.stored_session_id || '')
 
     if (childId) {
-      // The child lives INSIDE the group it was seeded from — the group is the
-      // noun the user invoked the verb on, and the ↩ chip on the child names it.
-      moveSessionsToGroup(scope, [childId], group)
+      // 2.4.0: there is no filing step. A child's project follows its own cwd
+      // (it is created in the profile's workspace), so it lands in the right
+      // project box automatically and the `groupId` recorded here is that same
+      // project id — used only for the heading's `→ n` chip.
       rememberAproposGroup(scope, childId, group, name)
       await openSession(childId, scope, 'tab', CHILDLESS_OPEN)
     }
@@ -5255,9 +5661,13 @@ async function deleteSessionEntry(entry) {
  *  by profile — normally one group. A single tick is the plain single-session
  *  Apropos: with one member, "a GROUP of earlier conversations" would be a lie,
  *  and that is exactly the bloat the group path exists to avoid. */
-/** "Create group" (the reviewer’s 4.2): ALWAYS a group, even for one session — the
- *  single-session flavour of the verb is 4.1 ("From this session"). Returns the
- *  groups it made so the caller can drop the user straight into the rename. */
+/** The one digest per profile for a TICK SET (2.4.0).
+ *
+ *  "Create group" used to build a hand-made group around the ticks. The boxes
+ *  are desktop projects now, so there is nothing to create: the digest is seeded
+ *  into the project its sources already belong to (Home when none of them has
+ *  one), and the child lands there by its own cwd. Returns the anchors the
+ *  caller reports, never a group to rename — there is no rename any more. */
 async function aproposCreateGroup(entries) {
   const byProfile = new Map()
 
@@ -5278,20 +5688,14 @@ async function aproposCreateGroup(entries) {
   const made = []
 
   for (const [profile, list] of byProfile) {
-    const label = nextGroupName(profile, true)
-    const groupId = createSessionGroup(
-      profile,
-      label,
-      list.map(entry => entry.id),
-      { apropos: true }
-    )
+    const slice = profileSessionGroups(sessionGroups, profile)
+    const target =
+      list.map(entry => memberGroupFor(slice.members, { id: entry.id })).find(groupId => Boolean(groupId)) ||
+      NO_PROJECT_ID
+    const label = `Apropos: ${clip(aproposSourceName(list[0].title), 40)}`
 
-    if (!groupId) {
-      continue
-    }
-
-    made.push({ groupId, name: label, profile })
-    await aproposGroupSession(profile, groupId, label, list)
+    await aproposGroupSession(profile, target, label, list)
+    made.push({ groupId: target, name: label, profile })
   }
 
   return made
@@ -5322,29 +5726,15 @@ async function aproposSelection(entries) {
     } else {
       // The reviewer, 2026-10-10: "when a user selects multiple sessions and clicks
       // Apropos, create a new apropos group, just like a normal session group,
-      // but with a diamond icon next to the name in the header. The child
-      // session created should show up inside the group, with a little return
-      // arrow next to its name."
+      // but with a diamond icon next to the name in the header."
       //
-      // So the selection IS the group: a REAL session group, created first and
-      // marked `apropos` (the mark draws the diamond and nothing else — same
-      // box, colour, order, drag and verbs as any other group), holding the
-      // ticked sessions as its members. The child is then seeded from those
-      // members and FILED INTO the group, which is what puts its ↩ row inside
-      // the box the user asked for.
-      const label = `Apropos: ${clip(aproposSourceName(list[0].title), 40)}`
-      const groupId = createSessionGroup(
-        profile,
-        label,
-        list.map(entry => entry.id),
-        { apropos: true }
+      // SUPERSEDED IN PLACE (2.4.0): the "group" is the PROJECT those sessions
+      // already belong to. The digest child is seeded on it and lands in the
+      // same box by its own cwd, which is the same receipt the user saw before
+      // minus a group nothing else in the desktop knows about.
+      await aproposCreateGroup(
+        list.map(entry => ({ id: entry.id, profile, session_id: entry.id, title: entry.title }))
       )
-
-      if (!groupId) {
-        continue
-      }
-
-      await aproposGroupSession(profile, groupId, label, list)
     }
 
     made += 1
@@ -5625,6 +6015,40 @@ async function aproposSession(storedId, profile, title) {
 /** Re-home the session's workspace; the sidebar's grouping follows `cwd`. */
 function moveSessionToProject(storedId, cwd, profile) {
   return host.request('session.workspace.move', { cwd, profile, session_key: String(storedId) })
+}
+
+/** "Move to project" over the tick set: ONE `session.workspace.move` per
+ *  session, failures counted rather than thrown, exactly like the other batch
+ *  verbs (brief, 2.4.0). Home is refused — a session's project follows its cwd,
+ *  and there is no cwd that means "no project" — and a project whose path the
+ *  last tree read did not carry cannot be moved to either. Both report as a
+ *  refusal the caller turns into status text, never as a silent no-op. */
+async function moveSessionsToProject(profile, sessionIds, projectId) {
+  const key = String(projectId || '')
+  const list = (Array.isArray(sessionIds) ? sessionIds : [sessionIds]).map(String).filter(Boolean)
+  const cwd = key && key !== NO_PROJECT_ID ? projectCwdFor(profile, key) : ''
+
+  if (!list.length) {
+    return { done: 0, failed: 0, refused: false }
+  }
+
+  if (!cwd) {
+    return { done: 0, failed: list.length, refused: true }
+  }
+
+  let done = 0
+  let failed = 0
+
+  for (const id of list) {
+    try {
+      await moveSessionToProject(id, cwd, profile)
+      done += 1
+    } catch {
+      failed += 1
+    }
+  }
+
+  return { done, failed, refused: false }
 }
 
 /** The export payload, shaped like core's own session export. */
@@ -5935,6 +6359,31 @@ async function refreshSessions(names, pageSize = SESSIONS_PER_PROFILE) {
   return Object.fromEntries(pairs)
 }
 
+/** Every profile's project tree, read once per poll. A profile whose tree could
+ *  not be read is DROPPED rather than sent as `{}`: `deriveProjectGroups` must
+ *  not wipe a user's boxes because one backend call blipped (a missing entry
+ *  means "leave that profile's document alone"). */
+async function loadProjectTrees(names) {
+  const pairs = await Promise.all(
+    (names || []).map(async name => {
+      try {
+        return [name, await host.request('projects.tree', { profile: name })]
+      } catch {
+        return [name, null]
+      }
+    })
+  )
+  const out = {}
+
+  for (const [name, tree] of pairs) {
+    if (tree) {
+      out[name] = tree
+    }
+  }
+
+  return out
+}
+
 /** Flip a profile open/closed. The sessions themselves are the pane query's
  *  job (keyed by the open set), so this is a pure state flip. */
 function toggleExpanded(profile) {
@@ -6212,7 +6661,6 @@ function SessionRow({
   group,
   groups,
   onMoveGroup,
-  onNewGroup,
   // Optional: the caller wants to know the row was OPENED (the flat list records
   // the read watermark here). Absent, the row opens exactly as before.
   onOpen,
@@ -6900,18 +7348,11 @@ function SessionRow({
                             ContextMenuItem,
                             { onSelect: () => aproposSession(storedId, profile, title), children: menuGlyph('comment-discussion', 'From this session') },
                             'apropos-session'
-                          ),
-                          // 4.2 the group flavour: ALWAYS a group, even for one
-                          // session (The reviewer, 2026-10-10: "if a single session is
-                          // selected, a new apropos group is created with the selected
-                          // session, inside. if multiple are selected, all are put
-                          // inside the apropos group"). It acts on the TICK SET,
-                          // which the right-click rule has already made real.
-                          jsx(
-                            ContextMenuItem,
-                            { onSelect: () => onCreateAproposGroup(), children: menuGlyph('new-folder', 'Create group') },
-                            'apropos-group'
                           )
+                          // 4.2 used to be "Create group". SUPERSEDED IN PLACE
+                          // (2.4.0): the boxes are projects now, so there is no
+                          // group for a user to create; a single session is the
+                          // 4.1 verb above, and a tick set is the selection verb.
                         ]
                   },
                   'apropos-body'
@@ -6920,67 +7361,40 @@ function SessionRow({
             },
             'apropos-sub'
           ),
-          // 5. Group — filing, and only filing.
+          // 5. Project — filing, and only filing. 2.4.0: the boxes ARE the
+          // desktop's projects, so this is `Move to project`, and the move is
+          // `session.workspace.move` — the same RPC the sidebar's own grouping
+          // follows. There is no "new group" here: a project box is not ours to
+          // create, name or delete (the user, 2026-11-30: the groups are "mirrored
+          // from the actual desktop, rather than creating different types of
+          // groups"). Home is deliberately absent: it is where sessions with no
+          // project live, so there is nothing to move TO.
           jsxs(
             ContextMenuSub,
             {
               children: [
-                jsx(ContextMenuSubTrigger, { children: menuGlyph('folder', 'Group') }, 'group-trigger'),
+                jsx(ContextMenuSubTrigger, { children: menuGlyph('move', 'Move to project') }, 'group-trigger'),
                 jsx(
                   ContextMenuSubContent,
                   {
-                    children: [
-                      jsx(
-                        ContextMenuItem,
-                        { onSelect: () => onNewGroup(), children: menuGlyph('new-folder', 'New session group') },
-                        'new-session-group'
-                      ),
-                      groups && groups.length
-                        ? jsxs(
-                            ContextMenuSub,
-                            {
-                              children: [
-                                jsx(ContextMenuSubTrigger, { children: menuGlyph('move', 'Move to group') }, 'moveto'),
-                                jsx(
-                                  ContextMenuSubContent,
-                                  {
-                                    children: [
-                                      ...groups.map(entry =>
-                                        jsx(
-                                          ContextMenuItem,
-                                          {
-                                            onSelect: () => onMoveGroup(sessionMoveTarget(storedId, entry.id)),
-                                            children: entry.name
-                                          },
-                                          `moveto-${entry.id}`
-                                        )
-                                      ),
-                                      group
-                                        ? jsx(
-                                            ContextMenuItem,
-                                            {
-                                              onSelect: () => onMoveGroup(sessionMoveTarget(storedId, null)),
-                                              children: 'Ungrouped'
-                                            },
-                                            'moveto-none'
-                                          )
-                                        : null
-                                    ]
-                                  },
-                                  'moveto-body'
-                                )
-                              ]
-                            },
-                            'moveto-sub'
-                          )
-                        : null
-                    ]
+                    children: (groups || [])
+                      .filter(entry => String(entry.id) !== NO_PROJECT_ID)
+                      .map(entry =>
+                        jsx(
+                          ContextMenuItem,
+                          {
+                            onSelect: () => onMoveGroup(sessionMoveTarget(storedId, entry.id)),
+                            children: entry.name
+                          },
+                          `moveto-${entry.id}`
+                        )
+                      )
                   },
-                  'group-body'
+                  'moveto-body'
                 )
               ]
             },
-            'group-sub'
+            'moveto-sub'
           ),
           // 6. Appearance — as it was.
           jsxs(
@@ -7038,16 +7452,19 @@ function sessionGroupMenuEntries({
   groupCount,
   index,
   onApropos,
-  onDelete,
-  onMove,
-  onRename
+  onMove
 }) {
   return [
-    { key: 'rename', label: 'Rename…', onSelect: onRename },
-    // The verb a drag cannot promise: with one group, or with the pointer
-    // nowhere near another heading, there is nothing to drop onto — and a drag
-    // that finds no target is a gesture that did nothing. Same pair the
-    // profile-section headings have.
+    // 2.4.0: the box IS a desktop project, so the verbs that created, named or
+    // deleted one are gone (the user, 2026-11-30: the groups are "mirrored from
+    // the actual desktop, rather than creating different types of groups"). A
+    // box empties because its sessions moved; it disappears because the project
+    // did. What is ours is the chrome: order, colour, collapse and Apropos.
+    //
+    // The verb a drag cannot promise: with one box, or with the pointer nowhere
+    // near another heading, there is nothing to drop onto — and a drag that
+    // finds no target is a gesture that did nothing. Same pair the profile-
+    // section headings have.
     { key: 'up', label: 'Move up', disabled: index <= 0, onSelect: () => onMove(-1) },
     {
       key: 'down',
@@ -7062,25 +7479,14 @@ function sessionGroupMenuEntries({
     {
       key: 'apropos',
       // One verb, two names, because it is two different acts to the user: on a
-      // plain group this is what MAKES it an Apropos group (the diamond appears
-      // on it and on its members, which join the digest); on one that already
-      // is, the same call starts another child. The reviewer, 2026-10-10: "The header
-      // options should have 'new child session'."
+      // plain box this is what MARKS it Apropos (the diamond appears on it and
+      // on its members, which join the digest); on one that already is, the same
+      // call starts another child. The reviewer, 2026-10-10: "The header options should
+      // have 'new child session'."
       label: apropos ? 'New child session (beta)' : 'Apropos this group (beta)',
       disabled: !canApropos,
       onSelect: onApropos,
       separatorBefore: true
-    },
-    // Deleting a heading is never deleting sessions: its members fall back into
-    // the flat list (see deleteSessionGroup). Destructive, like the session
-    // delete, and hidden from neither menu.
-    {
-      key: 'delete',
-      label: 'Delete group',
-      onSelect: onDelete,
-      separatorBefore: true,
-      variant: 'destructive',
-      icon: 'trash'
     }
   ]
 }
@@ -7150,13 +7556,12 @@ function SessionGroupHeading({
   block,
   dragging,
   dropTarget,
+  dropRefused,
   groupCount,
   index,
   onApropos,
-  onDelete,
   onDragStart,
   onMove,
-  onRename,
   onToggle,
   profile,
   // The roster row of the ONE profile this box holds, when every member is that
@@ -7178,21 +7583,26 @@ function SessionGroupHeading({
     groupCount,
     index,
     onApropos: () => onApropos(block),
-    onDelete,
-    onMove,
-    onRename
+    onMove
   })
   // The header IS the boxes' handle: left-click collapses it (the button),
   // right-click colours the group. Same wrapper-owns-the-trigger shape as
   // SessionRow, so the grip stays a sibling of the button, not a child of it.
   const header = jsxs('div', {
     'data-drop-session-group': block.id,
+    // A session hovered over Home says WHY it cannot land there: "Home" is the
+    // bucket for sessions with no project, so there is nothing to move TO
+    // (brief, 2.4.0). A refused drop must read as refused, not as a gesture
+    // that silently did nothing.
+    'data-drop-refused': dropRefused && dropTarget ? 'home' : undefined,
     'data-item-drag': onDragStart ? 'sessionGroup' : undefined,
     className: cn(
       'flex min-w-0 items-center rounded-md pl-1 pr-1',
       dropTarget && 'bg-(--ui-row-active-background)',
       dragging && 'opacity-60'
     ),
+    style: dropRefused && dropTarget ? { outline: '1px dashed var(--destructive, #e5484d)' } : undefined,
+    title: dropRefused && dropTarget ? 'Home holds sessions with no project — pick a real project.' : undefined,
     onPointerDown: event =>
       itemDragStart(event, { group: block.id, kind: 'sessionGroup', profile }, onDragStart),
     children: [
@@ -7756,7 +8166,6 @@ function PersoRow({
       onOpen: () => handlers.onOpenRow?.(profile, session, byProfile?.[String(profile)]),
       onMoveGroup: payload => handlers.onMoveGroup(profile, payload),
       onHideUpTo: handlers.onHideUpTo,
-      onNewGroup: () => handlers.onNewGroup(profile, groupMemberIds(handlers.ticks, profile)),
       onRename: handlers.onRenameSession,
       onRenameCancel: handlers.onRenameCancel,
       onRenameSubmit: name => handlers.onRenameSubmit(profile, session, name),
@@ -7849,7 +8258,6 @@ function PersoList({
   onMore,
   onToggleHidden,
   profileRows,
-  renamingGroup,
   revealHidden,
   searching,
   t
@@ -7965,18 +8373,11 @@ function PersoList({
         // get them back (the `spanning` branch below).
         const spanning = false
         const parts = [
-          renamingGroup?.id === block.id
-            ? jsx(
-                NameField,
-                {
-                  initial: block.name,
-                  label: 'Session group name',
-                  onCancel: handlers.onRenameGroupCancel,
-                  onSubmit: name => handlers.onRenameGroupSubmit(item.profile, block.id, name)
-                },
-                `sg-rename-${block.id}`
-              )
-            : jsx(
+          // 2.4.0: a box is a desktop project, so there is no name field and no
+          // rename verb — what is ours is the chrome (colour, order, collapse,
+          // Apropos). the user, 2026-11-30: the groups are "mirrored from the actual
+          // desktop, rather than creating different types of groups".
+          jsx(
                 SessionGroupHeading,
                 {
                   block,
@@ -8015,9 +8416,7 @@ function PersoList({
                       })
                     )
                   },
-                  onDelete: () => handlers.onDeleteGroup(item.profile, block.id),
                   onMove: delta => handlers.onMoveGroupOrder(item.profile, block.id, delta),
-                  onRename: () => handlers.onRenameGroup({ id: block.id, name: block.name }),
                   onToggle: id => handlers.onToggleGroup(item.profile, id),
                   profile: item.profile,
                   profileRow: spanning ? null : profileRows?.[item.profile]
@@ -8336,14 +8735,8 @@ function ProfileRow({
   dropAt,
   onDragStart,
   onArchiveUpTo,
-  renamingGroup,
   onCreateAproposGroup,
-  onDeleteGroup,
   onMoveGroup,
-  onNewGroup,
-  onRenameGroup,
-  onRenameGroupCancel,
-  onRenameGroupSubmit,
   onToggleGroup,
   onRenameCancel,
   onRenameSession,
@@ -8735,20 +9128,14 @@ function ProfileRow({
       // the question stays under the profile it will act on.
       cutHere && !cutAnchored ? cutBar : null,
       ...groupBlocks.flatMap(block => {
+        // 2.4.0: a box is a desktop PROJECT, so there is no naming field and no
+        // rename verb — the label is the project's and the box is not ours to
+        // create, name or delete (the user, 2026-11-30: the groups are "mirrored
+        // from the actual desktop, rather than creating different types of
+        // groups"). What is ours is the chrome: order, colour, collapse, Apropos.
         const parts = [
           block.id
-            ? renamingGroup?.id === block.id
-              ? jsx(
-                  NameField,
-                  {
-                    initial: block.name,
-                    label: 'Session group name',
-                    onCancel: onRenameGroupCancel,
-                    onSubmit: name => onRenameGroupSubmit(block.id, name)
-                  },
-                  `sg-rename-${block.id}`
-                )
-              : jsx(
+            ? jsx(
  SessionGroupHeading,
  {
    block,
@@ -8757,7 +9144,6 @@ function ProfileRow({
    dropTarget: dropAt?.sessionGroup === block.id,
    groupCount: groupBlocks.length,
    index: groupBlocks.findIndex(candidate => candidate.id === block.id),
-   onDelete: () => onDeleteGroup(block.id),
    onDragStart,
    onMove: delta => onMoveGroupOrder(block.id, delta),
                     // "Apropos this group" makes it an Apropos group and STOPS
@@ -8785,7 +9171,6 @@ function ProfileRow({
                         })
                       )
                     },
-                                        onRename: () => onRenameGroup({ id: block.id, name: block.name }),
                     onToggle: onToggleGroup,
                     profile: row.name
                   },
@@ -8846,7 +9231,6 @@ function ProfileRow({
                         ),
                       tickCount: tickedHere.length,
                       batchTicks: tickedHere,
-                      onNewGroup: () => onNewGroup(groupMemberIds(tickedHere, row.name)),
                       onSelect: () => onSelect(row.name, session.id),
                       onToggleSelect: () => onToggleSelect(sessionKey(row.name, session.id)),
                       profile: row.name,
@@ -11998,7 +12382,6 @@ function SessionListView({
   onBack,
   onCreateAproposGroup,
   onMoveGroup,
-  onNewGroup,
   onRenameCancel,
   onRenameSession,
   onRenameSubmit,
@@ -12177,7 +12560,6 @@ function SessionListView({
             tickCount: ticks.length,
             batchTicks: ticks,
             onMoveGroup: payload => onMoveGroup(profile, payload, selectedKeys),
-            onNewGroup: () => onNewGroup(profile, groupMemberIds(ticks, profile)),
             onRename: onRenameSession,
             onRenameCancel,
             // The SESSION, not its id: renaming needs the live id too (see renameSession).
@@ -12723,7 +13105,6 @@ function MessengerPane() {
   // Which profiles are revealing their hidden sessions. A view preference, so
   // it lives in this window only (the hiding itself is persisted).
   const [showHidden, setShowHidden] = useState({})
-  const [renamingGroup, setRenamingGroup] = useState(null)
   // The section whose "Add profiles…" picker is open, or null — the pane's OWN
   // slot; `editing` below is the section being renamed.
 
@@ -12763,6 +13144,28 @@ function MessengerPane() {
     retry: false
   })
   const byProfile = sessions.data || {}
+  // 2.4.0: the boxes are the desktop's PROJECTS. The tree is read on the same
+  // poll as the session load, and the document is recomputed from it in the
+  // effect below — the pane WRITES `messenger-session-groups-v1`, it does not
+  // author membership any more.
+  const projectTrees = useQuery({
+    queryKey: [ID, 'projects-tree', openNames.join('|')],
+    queryFn: () => loadProjectTrees(openNames),
+    enabled: openNames.length > 0,
+    refetchInterval: POLL_MS,
+    staleTime: 2000,
+    retry: false
+  })
+
+  useEffect(() => {
+    if (!projectTrees.data || !sessions.data) {
+      return
+    }
+
+    // Write only when the derived document differs (see sameProjectGroups): an
+    // unchanged poll costs one compare, not a document write and a phone sync.
+    syncProjectGroups({ byProfile: sessions.data, trees: projectTrees.data })
+  }, [projectTrees.data, sessions.data])
   // The flat list's own view state: how many top-level items are drawn
   // ("Show more"), whether the archived section is open, and whether hidden
   // rows are revealed (a GLOBAL door here — there is no profile row to carry a
@@ -12984,6 +13387,46 @@ function MessengerPane() {
     }
   }, [drag])
 
+  /** "Move to project": one `session.workspace.move` per session in the tick
+   *  set, with the failures reported in the batch status exactly like the other
+   *  batch verbs (brief, 2.4.0). Home is refused and says so — a session's
+   *  project follows its cwd, so there is nothing to move it TO. */
+  async function moveToProject(profile, ids, projectId) {
+    const list = (ids || []).map(String).filter(Boolean)
+
+    if (!list.length) {
+      return
+    }
+
+    setBatching(true)
+
+    const send = async id => {
+      const res = await moveSessionsToProject(profile, [id], projectId)
+
+      if (res.refused) {
+        throw new Error('refused')
+      }
+
+      if (res.failed) {
+        throw new Error('failed')
+      }
+    }
+    const { done, failed } = await runOverSessions(list, send)
+    // `moveSessionsToProject` answers a refusal as `refused`; asking it per id
+    // keeps the tally honest without a second code path for the batch.
+    const refused = !projectCwdFor(profile, projectId) || String(projectId || '') === NO_PROJECT_ID
+
+    setBatching(false)
+    setSelectStatus(
+      refused
+        ? t('moveToHome')
+        : failed
+          ? `${done} ${t('moved')} · ${failed} ${t('failed')}`
+          : `${done} ${t('moved')}`
+    )
+    await queryClient.invalidateQueries({ queryKey: [ID, 'sessions'] })
+  }
+
   /** Apply whatever the drop meant. Every branch is a call the menu items can
    *  already make, so dragging is a second way to reach the same writes — never
    *  a parallel path with its own rules. */
@@ -13007,7 +13450,13 @@ function MessengerPane() {
     }
 
     if (action.kind === 'sessionFile') {
-      moveSessionsToGroup(action.profile, action.ids, action.group)
+      void moveToProject(action.profile, action.ids, action.group)
+
+      return
+    }
+
+    if (action.kind === 'projectRefused') {
+      setSelectStatus(t('moveToHome'))
 
       return
     }
@@ -13083,26 +13532,25 @@ function MessengerPane() {
 
         return aproposCreateGroup(list).then(made => {
           if (made.length) {
-            setRenamingGroup({ id: made[0].groupId, name: made[0].name })
+            // The drill-down closes on a created child: the session it seeds is
+            // filed by its own cwd, so there is no group to open for renaming
+            // (2.4.0 — a box is a desktop project, `setRenamingGroup` is gone).
             $listView.set(null)
           }
 
           return made
         })
       },
-      onMoveGroup: (name, payload, keys) =>
-        moveSessionsToGroup(
+      // 2.4.0: filing a session into a box IS moving it to that desktop
+      // project — one real `session.workspace.move`, not a private membership
+      // write. The target carries `projectId`; a Home target is refused inside
+      // `moveSessionsToProject` (there is nothing to move TO).
+      onMoveToProject: (name, payload, keys) =>
+        moveSessionsToProject(
           name,
           sessionGroupMoveTargets({ profile: name, selectedKeys: keys, sessionId: payload?.sessionId }),
-          payload?.groupId ?? null
+          payload?.projectId ?? null
         ),
-      onNewGroup: (name, sessionIds) => {
-        const made = createGroupHere(name, sessionIds)
-
-        if (made) {
-          setRenamingGroup(made)
-        }
-      },
       onBack: () => $listView.set(null),
       onRenameCancel: () => setEditingSession(null),
       onRenameSession: (session, name) => setEditingSession({ id: session.id, profile: name }),
@@ -13251,57 +13699,24 @@ function MessengerPane() {
                           showHidden,
                           onToggleHidden: name =>
                             setShowHidden(previous => ({ ...previous, [name]: !previous[name] })),
-                          renamingGroup,
-                          onDeleteGroup: id => deleteSessionGroup(row.name, id),
                           onMoveGroup: payload =>
-                            moveSessionsToGroup(
+                            moveSessionsToProject(
                               row.name,
                               sessionGroupMoveTargets({
                                 profile: row.name,
                                 selectedKeys,
                                 sessionId: payload?.sessionId
                               }),
-                              payload?.groupId ?? null
+                              payload?.projectId ?? null
                             ),
-                          // Make the group FIRST, name it second (createGroupNow):
-                          // "Group #1" appears the instant the verb is picked, and
-                          // the field that opens on it is a RENAME — so a lost
-                          // keystroke can no longer lose the group. the user,
-                          // 2026-10-10: "immediately create the group, with Group #1
-                          // or Apropos #1. The user will then rename it accordingly.
-                          // Don't give them a text box to fill in before the group
-                          // is created."
-                          onNewGroup: sessionIds => {
-                            const made = createGroupNow(row.name, sessionIds)
-  
-                            if (made) {
-                              setRenamingGroup(made)
-                            }
-                          },
-                          // "Apropos (On that topic) → Create group": always a real
-                          // Apropos group, built from the TICK SET — which the
-                          // right-click rule has already made real (clickSelect).
+                          // "Apropos (On that topic)": the child is seeded from the
+                          // TICK SET (the right-click rule has already made the row
+                          // real) and filed by its own cwd — 2.4.0 has no group to
+                          // create or rename, because a box IS a desktop project.
                           onCreateAproposGroup: entry => {
                             const entries = ticks.length ? ticks : [entry]
-  
-                            return aproposCreateGroup(entries).then(made => {
-                              if (made.length) {
-                                // The rename opens on the group that was just made,
-                                // so the default name is never a dead end.
-                                setRenamingGroup({ id: made[0].groupId, name: made[0].name })
-                              }
-  
-                              return made
-                            })
-                          },
-                          onRenameGroup: group => setRenamingGroup({ id: group.id, name: group.name }),
-                          onRenameGroupCancel: () => setRenamingGroup(null),
-                          // Renaming a group also retitles the children it
-                          // started, so "Apropos group: …" never outlives the
-                          // name it was made from (see renameAproposGroup).
-                          onRenameGroupSubmit: (id, name) => {
-                            renameAproposGroup(row.name, id, name, byProfile[row.name])
-                            setRenamingGroup(null)
+
+                            return aproposCreateGroup(entries)
                           },
                           onToggleGroup: id => toggleSessionGroupCollapsed(row.name, id),
                           onMoveGroupOrder: (id, delta) => moveSessionGroup(row.name, id, delta),
@@ -13438,40 +13853,19 @@ function MessengerPane() {
       onCreateAproposGroup: entry => {
         const entries = ticks.length ? ticks : [entry]
 
-        return aproposCreateGroup(entries).then(made => {
-          if (made.length) {
-            // The rename opens on the group that was just made, so the default
-            // name is never a dead end.
-            setRenamingGroup({ id: made[0].groupId, name: made[0].name })
-          }
-
-          return made
-        })
+        return aproposCreateGroup(entries)
       },
-      onDeleteGroup: (profile, id) => deleteSessionGroup(profile, id),
+      // Filing = a real workspace move (2.4.0). No delete/rename/create: a box is
+      // a desktop project and only its chrome (colour, order, collapse, Apropos)
+      // belongs to this pane.
       onMoveGroup: (profile, payload) =>
-        moveSessionsToGroup(
+        moveSessionsToProject(
           profile,
           sessionGroupMoveTargets({ profile, selectedKeys, sessionId: payload?.sessionId }),
-          payload?.groupId ?? null
+          payload?.projectId ?? null
         ),
       onMoveGroupOrder: (profile, id, delta) => moveSessionGroup(profile, id, delta),
-      // Make the group FIRST, name it second (createGroupNow) — the roster's
-      // own rule, unchanged.
-      onNewGroup: (profile, sessionIds) => {
-        const made = createGroupNow(profile, sessionIds)
-
-        if (made) {
-          setRenamingGroup(made)
-        }
-      },
       onRenameCancel: () => setEditingSession(null),
-      onRenameGroup: group => setRenamingGroup({ id: group.id, name: group.name }),
-      onRenameGroupCancel: () => setRenamingGroup(null),
-      onRenameGroupSubmit: (profile, id, name) => {
-        renameAproposGroup(profile, id, name, byProfile[profile])
-        setRenamingGroup(null)
-      },
       onRenameSession: (session, profile) => {
         setEditing(false)
         setEditingSession({
@@ -13527,7 +13921,6 @@ function MessengerPane() {
           onMore: () => setFlatCap(count => count + FLAT_PAGE),
           onToggleHidden: () => setRevealHidden(revealed => !revealed),
           profileRows: Object.fromEntries(rows.map(row => [row.name, row])),
-          renamingGroup,
           revealHidden,
           searching,
           t
@@ -13813,6 +14206,10 @@ export default {
         groupEmpty: 'Empty — right-click a profile → Move to section…',
         groupName: 'Group name',
         loadFailed: 'Could not load profiles',
+        // The routines pane asked for these two keys and the bundle never had
+        // them, so the dialog read `newJob` / `workdir` to the user.
+        newJob: 'New job',
+        workdir: 'Working directory',
         newGroup: 'New group',
         newSession: 'New session with…',
         noSessions: 'Without sessions',
@@ -13919,6 +14316,10 @@ export default {
         closed: 'closed',
         done: 'Done',
         failed: 'failed',
+        // 2.4.0: the batch receipt for "Move to project". A move is a real
+        // workspace change now, so the count is the thing the user reads back.
+        moved: 'moved',
+        moveToHome: 'Home holds sessions with no project — pick a real project.',
         select: 'Select sessions',
         selectAll: 'Select all',
         selectOff: 'Select sessions — click to stop',
