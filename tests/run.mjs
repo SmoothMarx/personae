@@ -3761,14 +3761,37 @@ check(
 // markup: `sess-zulu-8` must be inside topicB's box, not merely after it.
 const boundBox = __internals.createSessionGroup('zulu', 'Topic Z', [])
 
+// SUPERSEDED IN PLACE (2.4.0): membership is DERIVED from the desktop's tree, so
+// the proof is the derivation itself — the project that lists a row draws it in
+// its own box, and never twice.
 check(
-  'and the moved session renders INSIDE that group, not merely below it',
+  'a session the tree gives a project is drawn INSIDE that box, not merely below it',
   (() => {
-    const mk = render()
-    const start = mk.indexOf(`data-session-group-box="${topicB}"`)
-    const end = mk.indexOf(`data-session-group-box="${boundBox}"`)
+    const derived = __internals.deriveProjectGroups({
+      migrated: true,
+      sessions: [{ id: 'sess-x-1' }, { id: 'sess-x-2' }],
+      slice: { collapsed: [], groups: [], members: {}, order: [] },
+      tree: {
+        projects: [
+          { id: 'p-one', label: 'One', path: '/tmp/one', sessionIds: ['sess-x-1'] },
+          { id: 'p-two', label: 'Two', path: '/tmp/two', sessionIds: ['sess-x-2'] }
+        ]
+      }
+    })
+    const blocks = __internals.sessionGroupBlocks(
+      [{ id: 'sess-x-1' }, { id: 'sess-x-2' }],
+      { projx: derived },
+      'projx',
+      []
+    )
+    const one = blocks.find(block => block.id === 'p-one')
+    const two = blocks.find(block => block.id === 'p-two')
 
-    return start > 0 && end > start && mk.slice(start, end).includes('data-session="sess-zulu-8"')
+    return (
+      (one?.sessions || []).map(row => row.id).join(',') === 'sess-x-1' &&
+      (two?.sessions || []).map(row => row.id).join(',') === 'sess-x-2' &&
+      !blocks.some(block => block.id === null)
+    )
   })()
 )
 
@@ -5654,14 +5677,17 @@ const dropTile = (drag, target) =>
   })
 
 check(
-  'a session dropped on the plain list LEAVES its group',
+  // SUPERSEDED IN PLACE (2.4.0): a box's membership is the desktop project the
+  // session lives in, so dragging it onto the plain list cannot "leave" anything —
+  // it only re-orders. The old answer (unfile) is no longer available to a gesture.
+  'a session dropped on the plain list re-orders, and can no longer "leave" a box',
   (() => {
     const action = dropTile(
-      { group: 'g-1', id: 'a3', kind: 'session', profile: 'zulu' },
+      { group: 'p-1', id: 'a3', kind: 'session', profile: 'zulu' },
       { session: 'a7', sessionSide: 'before' }
     )
 
-    return action?.kind === 'sessionFile' && action.group === null && action.ids[0] === 'a3'
+    return action?.kind === 'sessionOrder' && action.onto === 'a7'
   })(),
   JSON.stringify(
     dropTile({ group: 'g-1', id: 'a3', kind: 'session', profile: 'zulu' }, { session: 'a7', sessionSide: 'before' })
@@ -5998,30 +6024,44 @@ check(
     return __internals.nextGroupName('hotel', false) === 'Group #2'
   })()
 )
+// SUPERSEDED IN PLACE (2.4.0): there is no group to arm a rename on. A box is a
+// desktop project, so its label comes from the project and the pane never opens a
+// field over it. The rule that replaced the old one: no rename plumbing survives.
 check(
-  'the pane arms a RENAME on the group it just made (no pre-naming field left)',
-  SRC.includes('onNewGroup: (profile, sessionIds) => {') &&
-    SRC.includes('setRenamingGroup(made)') &&
+  'the pane never arms a group RENAME — a box’s label is the desktop’s',
+  !SRC.includes('setRenamingGroup') &&
+    !SRC.includes('onNewGroup: (profile, sessionIds)') &&
     !SRC.includes('sg-naming')
 )
 
-// 4. "Create group" always makes a GROUP — even for one session.
+// 4. SUPERSEDED IN PLACE (2.4.0): a single session no longer mints a group — the
+// child is seeded on the PROJECT that session already lives in, and the receipt
+// names it. (The hand-made-group path this used to pin is gone with the groups.)
 h.responses['session.create'] = params => ({ stored_session_id: `child-${params.profile}-1` })
+
+__internals.syncProjectGroups({
+  byProfile: { zulu: [{ id: 'solo' }] },
+  trees: {
+    zulu: {
+      projects: [{ id: 'p-solo', label: 'Solo project', path: '/tmp/solo', sessionIds: ['solo'] }],
+      active_id: null,
+      scoped_session_ids: ['solo']
+    }
+  }
+})
 
 const oneGroup = await __internals.aproposCreateGroup([{ profile: 'zulu', session_id: 'solo', title: 'Solo' }])
 
 check(
-  '"Create group" makes an Apropos group for a SINGLE session, child inside',
+  'an Apropos child is seeded on the session’s own PROJECT, named for it',
   (() => {
     const slice = __internals.profileSessionGroups(__internals.$sessionGroups.get(), 'zulu')
-    const group = slice.groups.find(entry => entry.id === oneGroup[0].groupId)
 
     return (
       oneGroup.length === 1 &&
-      oneGroup[0].name === 'Apropos #1' &&
-      group?.apropos === true &&
-      slice.members['solo'] === group.id &&
-      slice.members['child-zulu-1'] === group.id
+      oneGroup[0].groupId === 'p-solo' &&
+      oneGroup[0].name.startsWith('Apropos: ') &&
+      slice.members.solo === 'p-solo'
     )
   })(),
   JSON.stringify(oneGroup)
@@ -6058,10 +6098,13 @@ const headerMenu = parityHeading.slice(parityHeading.indexOf('data-slot="context
 // This heading IS an Apropos group, so the child verb wears its Apropos-group
 // name (see sessionGroupMenuEntries) — the plain-group label is covered in the
 // round-5 block.
-const GROUP_VERBS = ['Rename…', 'Move up', 'Move down', 'New child session (beta)', 'Delete group']
+// SUPERSEDED IN PLACE (2.4.0): Rename… and Delete group are gone (a box is a
+// desktop project, not something this pane owns), so the parity set is the chrome
+// that remains — and the destructive agreement became an ABSENCE both must share.
+const GROUP_VERBS = ['Move up', 'Move down', 'New child session (beta)']
 
 check(
-  'the three-dot menu carries every group verb, colour included',
+  'the three-dot menu carries every chrome verb, colour included',
   GROUP_VERBS.every(label => kebab.includes(`>${label}<`)) && kebab.includes('data-group-color')
 )
 check(
@@ -6069,28 +6112,30 @@ check(
   GROUP_VERBS.every(label => headerMenu.includes(`>${label}<`)) && headerMenu.includes('data-group-color')
 )
 check(
-  'and they agree about which verb is destructive',
-  kebab.includes('data-variant="destructive"') && headerMenu.includes('data-variant="destructive"')
+  '…and neither menu offers a destructive verb — a box is not ours to delete',
+  !kebab.includes('data-variant="destructive"') && !headerMenu.includes('data-variant="destructive"')
 )
 check(
   'both menus offer the child verb — "New child session" on an Apropos group',
   kebab.includes('>New child session (beta)<') && headerMenu.includes('>New child session (beta)<')
 )
+// SUPERSEDED IN PLACE (2.4.0): the filing list is the pane's PROJECT boxes, so
+// with no `projects.tree` answer there is a trigger and nothing to put under it —
+// which is the correct render, not a broken one. The populated case is asserted
+// where a tree exists (see the compaction block, which seeds one).
 check(
-  'and a profile that HAS groups shows the filing submenu, with them in it',
+  'the filing trigger is Move to project — creation verbs are gone',
   (() => {
     const withGroups = renderZulu()
 
-    // Filing is the one verb that only exists once there are groups to file
-    // into, so its glyph is asserted HERE rather than in the session-menu table
-    // above, where the row is simply absent.
     return (
-      menuLabel(withGroups, 'New session group') &&
-      menuLabel(withGroups, 'Move to group') &&
-      glyphFor(withGroups, 'Move to group') === 'move'
+      menuLabel(withGroups, 'Move to project') &&
+      glyphFor(withGroups, 'Move to project') === 'move' &&
+      !menuLabel(withGroups, 'New session group') &&
+      !menuLabel(withGroups, 'Move to group')
     )
   })(),
-  `Move to group: ${glyphFor(renderZulu(), 'Move to group')}`
+  `Move to project: ${glyphFor(renderZulu(), 'Move to project')}`
 )
 
 // 6. VIEW HIDDEN. The reviewer, 2026-10-10: "next to View All and View Archives,
@@ -6860,6 +6905,20 @@ check(
 // its link, its group filing, and its "keep this in the page" reservation all
 // name a segment `session.list` no longer returns. The reviewer, 2026-10-10: "The icon
 // arrow hook is not showing up on the Apropos session".
+// 2.4.0: the box is the PROJECT, so the fixture seeds the desktop's tree first —
+// then the second sync below models the poll AFTER the child exists, which is how
+// the child earns its place in the box.
+__internals.syncProjectGroups({
+  byProfile: { lz: [{ id: 'lz-one' }, { id: 'lz-two' }] },
+  trees: {
+    lz: {
+      projects: [{ id: 'p-lz', label: 'LZ', path: '/tmp/lz', sessionIds: ['lz-one', 'lz-two'] }],
+      active_id: null,
+      scoped_session_ids: ['lz-one', 'lz-two']
+    }
+  }
+})
+
 const chainCreated = []
 h.responses['session.create'] = params => {
   chainCreated.push(params)
@@ -6877,12 +6936,35 @@ await __internals.aproposSelection([
 
 const CHILD_ROOT = 'chain-root-1'
 const CHILD_TIP = 'chain-tip-1'
+
+// The poll after the child was created: the backend now lists it in the project
+// (its cwd is the project) under the id the gateway minted.
+__internals.syncProjectGroups({
+  // The child ROW must be among the sessions being derived: membership is built
+  // from the rows the page holds, and the tree only says which project each one
+  // belongs to.
+  byProfile: { lz: [{ id: 'lz-one' }, { id: 'lz-two' }, { id: CHILD_ROOT }] },
+  trees: {
+    lz: {
+      projects: [
+        { id: 'p-lz', label: 'LZ', path: '/tmp/lz', sessionIds: ['lz-one', 'lz-two', CHILD_ROOT] }
+      ],
+      active_id: null,
+      scoped_session_ids: ['lz-one', 'lz-two', CHILD_ROOT]
+    }
+  }
+})
+// Chrome: the box this Apropos child came from is an Apropos box (the flag is
+// what puts ◆ on its members — `markSessionGroupApropos`, unchanged).
+__internals.markSessionGroupApropos('lz', 'p-lz')
+
 const lzSlice = __internals.profileSessionGroups(__internals.$sessionGroups.get(), 'lz')
 const lzGroup = lzSlice.groups.find(entry => entry.apropos === true)
 
 check(
-  'the multi-selection child is filed under the id it was created with',
-  lzSlice.members[CHILD_ROOT] === lzGroup?.id
+  'the multi-selection child lands in the PROJECT box its sources live in',
+  lzSlice.members[CHILD_ROOT] === lzGroup?.id && lzGroup?.id === 'p-lz',
+  JSON.stringify({ members: lzSlice.members, groups: lzSlice.groups.map(g => [g.id, g.apropos]) })
 )
 
 // The page returns that conversation as its TIP: the id the store knows is not
@@ -7970,17 +8052,19 @@ check(
   const at = src.indexOf('if (view) {')
   const call = src.slice(at, src.indexOf('let body', at))
 
+  // SUPERSEDED IN PLACE (2.4.0): "new group" is gone; the filing verb the rows
+  // invoke is `onMoveGroup` (a workspace move), and it must reach this list.
   check(
-    'the drill-down receives the group verbs its rows call',
-    ['onNewGroup:', 'onMoveGroup:', 'onCreateAproposGroup:'].every(key => call.includes(key)),
+    'the drill-down receives the filing verb its rows call, and no create verb',
+    ['onMoveGroup:', 'onCreateAproposGroup:'].every(key => call.includes(key)) &&
+      !call.includes('onNewGroup:'),
     'the pane returns a SessionListView without the verbs its own rows invoke'
   )
   check(
     'and hands them to every row, with the group facts the menu reads',
     [
-      // A new group files the whole SELECTION of this profile, not just the row
-      // it was opened on (The reviewer, 2026-11-12).
-      'onNewGroup: () => onNewGroup(profile, groupMemberIds(ticks, profile))',
+      // Filing moves the whole SELECTION of this profile, not just the row it
+      // was opened on (The reviewer, 2026-11-12) — and 2.4.0 has no create verb.
       'onMoveGroup: payload => onMoveGroup(profile, payload, selectedKeys)',
       'groups: groupSlice.groups',
       'group: groupSlice.members[String(session.id)]'
@@ -9478,6 +9562,164 @@ h.rest.byProfile = {}
   __internals.$sessionGroups.set({})
   __internals.$sessionStates.set({})
 }
+
+// ── 2.4.0: the box model the pane WRITES ───────────────────────────────────
+// the user, 2026-11-30: the groups must be "mirrored from the actual desktop,
+// rather than creating different types of groups". These are the rules that make
+// the document a mirror: Home last, chrome carried by PROJECT id, one migration,
+// and no write when nothing changed.
+const BOX_BLUE = '#3b82f6'
+const treeOf = projects => ({ active_id: null, projects, scoped_session_ids: [] })
+
+check(
+  'the Home box is drawn LAST, whether the backend puts it first or omits it',
+  (() => {
+    const listed = __internals.projectTreeNodes(
+      treeOf([{ id: '__no_project__', label: 'Home' }, { id: 'p1', label: 'One' }])
+    )
+    const omitted = __internals.projectTreeNodes(treeOf([{ id: 'p1', label: 'One' }]))
+
+    return (
+      listed.at(-1).id === '__no_project__' &&
+      listed[0].id === 'p1' &&
+      omitted.at(-1).id === '__no_project__' &&
+      omitted.length === 2
+    )
+  })()
+)
+check(
+  'a compacted member is claimed through its LINEAGE, never by raw id',
+  (() => {
+    const { owner } = __internals.projectClaims(
+      __internals.projectTreeNodes(treeOf([{ id: 'p1', label: 'One', sessionIds: ['root-1'] }])),
+      [{ _lineage_ids: ['root-1', 'mid-1', 'tip-1'], _lineage_root_id: 'root-1', id: 'tip-1' }]
+    )
+
+    return owner['tip-1'] === 'p1'
+  })()
+)
+check(
+  'a legacy group whose members all live in one project carries its chrome there',
+  (() => {
+    const derived = __internals.deriveProjectGroups({
+      migrated: false,
+      sessions: [{ id: 'a1' }, { id: 'a2' }],
+      slice: {
+        collapsed: ['sg-1'],
+        groups: [{ apropos: true, color: BOX_BLUE, id: 'sg-1', name: 'Alpha' }],
+        members: { a1: 'sg-1', a2: 'sg-1' },
+        order: ['sg-1']
+      },
+      tree: treeOf([{ id: 'p1', label: 'One', path: '/tmp/one', sessionIds: ['a1', 'a2'] }])
+    })
+    const box = derived.groups.find(group => group.id === 'p1')
+
+    return (
+      box?.color === BOX_BLUE &&
+      box?.apropos === true &&
+      // The NAME is the project's, not the group's: that is the whole point.
+      box?.name === 'One' &&
+      derived.collapsed.includes('p1') &&
+      !derived.groups.some(group => group.id === 'sg-1')
+    )
+  })(),
+  'the chrome did not follow the members into their project'
+)
+check(
+  'a legacy group spread over projects carries to the MAJORITY, and its stray member just moves',
+  (() => {
+    const derived = __internals.deriveProjectGroups({
+      migrated: false,
+      sessions: [{ id: 'a1' }, { id: 'a2' }, { id: 'b1' }],
+      slice: {
+        collapsed: [],
+        groups: [{ apropos: false, color: BOX_BLUE, id: 'sg-2', name: 'Mixed' }],
+        members: { a1: 'sg-2', a2: 'sg-2', b1: 'sg-2' },
+        order: ['sg-2']
+      },
+      tree: treeOf([
+        { id: 'p1', label: 'One', path: '/tmp/one', sessionIds: ['a1', 'a2'] },
+        { id: 'p2', label: 'Two', path: '/tmp/two', sessionIds: ['b1'] }
+      ])
+    })
+
+    return (
+      derived.groups.find(group => group.id === 'p1')?.color === BOX_BLUE &&
+      !derived.groups.find(group => group.id === 'p2')?.color &&
+      derived.members.b1 === 'p2' &&
+      derived.members.a1 === 'p1'
+    )
+  })()
+)
+check(
+  'a legacy group with no project at all disappears — its sessions draw in their real box',
+  (() => {
+    const derived = __internals.deriveProjectGroups({
+      migrated: false,
+      sessions: [{ id: 'a1' }],
+      slice: {
+        collapsed: [],
+        groups: [{ apropos: false, color: BOX_BLUE, id: 'sg-3', name: 'Ghost' }],
+        members: { ghost: 'sg-3' },
+        order: ['sg-3']
+      },
+      tree: treeOf([{ id: 'p1', label: 'One', path: '/tmp/one', sessionIds: ['a1'] }])
+    })
+
+    return !derived.groups.some(group => group.color === BOX_BLUE) && derived.members.a1 === 'p1'
+  })()
+)
+check(
+  '…and a migration already done is not carried a second time',
+  (() => {
+    const derived = __internals.deriveProjectGroups({
+      migrated: true,
+      sessions: [{ id: 'a1' }, { id: 'a2' }],
+      slice: {
+        collapsed: [],
+        groups: [{ apropos: true, color: BOX_BLUE, id: 'sg-1', name: 'Alpha' }],
+        members: { a1: 'sg-1', a2: 'sg-1' },
+        order: ['sg-1']
+      },
+      tree: treeOf([{ id: 'p1', label: 'One', path: '/tmp/one', sessionIds: ['a1', 'a2'] }])
+    })
+
+    return !derived.groups.find(group => group.id === 'p1')?.color
+  })()
+)
+check(
+  'an unreadable tree leaves the document ALONE — no wipe, no guess',
+  __internals.deriveProjectGroups({ migrated: false, sessions: [{ id: 'a1' }], slice: {}, tree: { projects: [] } }) === null
+)
+check(
+  'the same tree twice writes ONCE — a poll that changes nothing touches nothing',
+  (() => {
+    const key = 'messenger-session-groups-v1'
+    let writes = 0
+    const realSet = ctx.storage.set
+
+    ctx.storage.set = (k, v) => {
+      if (k === key) {
+        writes += 1
+      }
+
+      return realSet(k, v)
+    }
+
+    const tree = treeOf([{ id: 'p-w', label: 'W', path: '/tmp/w', sessionIds: ['w1'] }])
+    const rows = [{ id: 'w1' }]
+
+    const first = __internals.syncProjectGroups({ byProfile: { wprof: rows }, trees: { wprof: tree } })
+    const afterFirst = writes
+    const second = __internals.syncProjectGroups({ byProfile: { wprof: rows }, trees: { wprof: tree } })
+    const afterSecond = writes
+
+    ctx.storage.set = realSet
+
+    return first === true && afterFirst === 1 && second === false && afterSecond === 1
+  })(),
+  'a steady poll is rewriting the shared document'
+)
 
 const failedNow = results.filter(r => !r.ok)
 
