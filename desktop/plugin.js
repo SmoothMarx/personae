@@ -481,7 +481,7 @@ const AVATAR_ROW_SIZE = 17
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.2.0'
+const BUILD = '2.3.0'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 14
@@ -677,6 +677,41 @@ function normalizeExpanded(value) {
  *  the roster instead of stranding the user inside a drill-down. */
 const $listView = atom(null)
 
+/** WHICH BODY the one pane draws: `roster` (Personae — a profile per row, each
+ *  with its own sessions) or `list` (Perso — every profile's sessions in one
+ *  activity-ordered stream). The two used to be separate tabs; the user,
+ *  2026-11-30: "include a button next to multi select to change the view between
+ *  personae and perso" — one tab, one switch, because a second tab that only
+ *  redraws the same pane is two doors to one room.
+ *
+ *  PERSISTED, unlike `$listView`: the choice is a preference about the pane
+ *  itself, not a drill-down someone stumbled into. A user who lives in the flat
+ *  list must not be handed the roster on every launch. */
+const VIEW_KEY = 'messenger-pane-view-v1'
+const VIEW_MODES = ['roster', 'list']
+const DEFAULT_VIEW = 'roster'
+const $paneView = atom(DEFAULT_VIEW)
+
+/** An unknown (or absent, or hand-edited) value lands on the roster — the
+ *  plugin's own body since the beginning — never on a view that draws nothing. */
+function normalizeView(raw) {
+  return VIEW_MODES.includes(raw) ? raw : DEFAULT_VIEW
+}
+
+/** Flip the pane's body and remember it. The atom moves first so the pane
+ *  redraws on the same tick; storage is the note to the next launch. */
+function setPaneView(next) {
+  const view = normalizeView(next)
+
+  $paneView.set(view)
+
+  try {
+    ctxRef?.storage?.set?.(VIEW_KEY, view)
+  } catch {
+    // No storage: the choice holds for this window (see loadPrefs).
+  }
+}
+
 /** What the search BOX shows, keystroke by keystroke. Split from the needle the
  *  sweep uses (below) so the input never lags: writing the box and scheduling
  *  the work are two different jobs, and this pane renders them separately.
@@ -774,6 +809,10 @@ function loadPrefs() {
     const store = ctxRef?.storage
 
     $activityToasts.set(Boolean(store?.get?.(TOASTS_KEY, false)))
+    // Device-local like the toasts: which view THIS window opens on says
+    // nothing about the phone or another machine (the shared document carries
+    // state both surfaces can author — see the shared-state keys note).
+    $paneView.set(normalizeView(store?.get?.(VIEW_KEY, DEFAULT_VIEW)))
     applyPref(SECTIONS_KEY, store?.get?.(SECTIONS_KEY, EMPTY_SECTIONS))
     applyPref(COLORS_KEY, store?.get?.(COLORS_KEY, {}))
     applyPref(SESSION_ORDER_KEY, store?.get?.(SESSION_ORDER_KEY, {}))
@@ -9389,7 +9428,14 @@ function SelectBar({ armed, busy, count, onApropos, onArchive, onClear, onClose,
   })
 }
 
-function Toolbar({ countLabel, liveTotal = 0, liveWorking = 0, onBell, onFiles, onNewGroup, onSelect, rows, selecting, shownCount, t, toasts }) {
+function Toolbar({ countLabel, liveTotal = 0, liveWorking = 0, onBell, onFiles, onNewGroup, onSelect, onView, rows, selecting, shownCount, t, toasts, view = 'roster' }) {
+  // The button flips between the two bodies, so its label and glyph are both
+  // chosen by the view it goes TO. Named here, not inline, because the codicon
+  // extractor reads the letters this object asks for — a quoted comparison
+  // inside `name:` would be collected as a glyph name ("list") that the font
+  // cannot draw, and the suite would flag a bug that is not there.
+  const toFlat = view !== 'list'
+
   return jsxs('div', {
     className: 'flex min-w-0 items-center justify-between gap-2 px-2.5 pt-2.5 pb-1.5',
     children: [
@@ -9430,6 +9476,28 @@ function Toolbar({ countLabel, liveTotal = 0, liveWorking = 0, onBell, onFiles, 
           // the title beside them is what gives.
           className: 'flex shrink-0 items-center gap-0.5',
           children: [
+            // ONE press flips this pane between Personae and Perso. It sits
+            // against the select toggle because that is where this pane's
+            // view-level controls live, and it is labelled by what the press
+            // DOES (the other view), never by the one already on screen.
+            jsx(
+              Tip,
+              {
+                label: toFlat ? t('viewToList') : t('viewToRoster'),
+                children: jsx(Button, {
+                  'aria-label': toFlat ? t('viewToList') : t('viewToRoster'),
+                  className: 'rounded-md text-(--ui-text-tertiary) hover:text-foreground',
+                  'data-view-switch': view,
+                  onClick: onView,
+                  size: 'icon-xs',
+                  variant: 'ghost',
+                  // list-tree: the roster's own shape (profiles with their
+                  // sessions under them). list-flat: everything on one line.
+                  children: jsx(Codicon, { name: toFlat ? 'list-flat' : 'list-tree' })
+                })
+              },
+              'view-switch'
+            ),
             rows.length
               ? jsx(
                   Tip,
@@ -12584,12 +12652,18 @@ function EditProfileDialog({ onClose, open, queryClient, row }) {
   })
 }
 
-function MessengerPane({ mode = 'list' }) {
-  // ONE pane component, two bodies: the roster (this plugin's own view since the
-  // beginning) and the flat cross-profile list (Perso, merged in). Everything
-  // above the body — the queries, the selection, the menus, the dialogs — is
-  // shared, which is the whole reason the two lives in one file.
-  const isRoster = mode === 'roster'
+function MessengerPane() {
+  // ONE pane, two bodies, switched IN PLACE by the toolbar's view button (see
+  // `$paneView`): the roster (this plugin's own view since the beginning) and
+  // the flat cross-profile list (Perso). They were two tabs until 2.3.0 —
+  // the user, 2026-11-30: "include a button next to multi select to change the
+  // view between personae and perso" — because a tab that redraws the same pane
+  // with the same state is a second door to one room, and doors are not views.
+  //
+  // Everything above the body — the queries, the selection, the menus, the
+  // dialogs — is shared, which is the whole reason the two live in one file.
+  const mode = useValue($paneView)
+  const isRoster = mode !== 'list'
   const t = usePluginI18n(ID)
   const currentProfile = useValue(host.state.profile)
   const model = useValue($sections)
@@ -13518,11 +13592,15 @@ function MessengerPane({ mode = 'list' }) {
         onBell: toggleToasts,
         onFiles: openCoreFiles,
         onSelect: () => (selecting ? leaveSelect() : setSelecting(true)),
+        // The view button: one press, the other body. `setPaneView` writes the
+        // atom and the pref together, so a hot reload and a relaunch agree.
+        onView: () => setPaneView(isRoster ? 'list' : 'roster'),
         rows,
         selecting,
         shownCount: shown.length,
         t,
-        toasts
+        toasts,
+        view: isRoster ? 'roster' : 'list'
       }),
       DND_TRACE
         ? jsx('div', {
@@ -13706,7 +13784,10 @@ function migrateLegacyStorage() {
 
 export default {
   id: ID, // must match the folder name
-  name: 'Perso',
+  // The plugin's display name. It was 'Perso' while the flat list was a plugin
+  // of its own; since 2.3.0 that list is a view of THIS pane, so the name is
+  // the one on the tab and in the catalog.
+  name: 'Personae',
   register(ctx) {
     ctxRef = ctx
     migrateLegacyStorage()
@@ -13848,6 +13929,10 @@ export default {
         toastsOn: 'Activity toasts on — click to silence',
         viewAll: 'View all',
         viewAllEmpty: 'No sessions for this profile.',
+        // The toolbar's view button is labelled by the view it SWITCHES TO, so
+        // a press is never ambiguous about which body it produces.
+        viewToRoster: 'Personae view — profiles, each with its sessions',
+        viewToList: 'Perso view — every profile’s sessions in one list',
         viewArchiveUnavailable: 'Archive unavailable — the Perso backend is not mounted in this build.',
         viewArchived: 'View Archived',
         viewArchivedEmpty: 'Nothing archived for this profile.',
@@ -13880,25 +13965,16 @@ export default {
     // that flag ALSO disables the ZONE's minimize (tree-group.tsx:428) and this
     // pane shares its zone with Sessions | Bots, so collapsing the left zone
     // would stop working.
+    // The pane, and its title. ONE tab since 2.3.0: the flat cross-profile list
+    // (Perso) is the same pane one press over — the toolbar's view button — so
+    // it needs no tab of its own. the user, 2026-11-30: "change the view between
+    // personae and perso"; a second tab could only ever redraw this one.
     ctx.register({
       id: 'pane',
       area: 'panes',
       title: 'Personae',
       data: { hideOnly: true, placement: 'left', width: '280px' },
-      render: () => jsx(MessengerPane, { mode: 'roster' })
-    })
-
-    // The SAME pane, one view over: every profile's sessions in ONE list, sorted
-    // by activity, each row carrying its profile's picture and name. Registered
-    // second so the roster stays the tab the plugin opens on, and `hideOnly` on
-    // both — no ✕ to hit by accident; the tab's right-click menu carries
-    // "Hide ⟨title⟩" for whichever view the user does not want.
-    ctx.register({
-      id: 'perso',
-      area: 'panes',
-      title: 'Perso',
-      data: { hideOnly: true, placement: 'left', width: '280px' },
-      render: () => jsx(MessengerPane, { mode: 'list' })
+      render: () => jsx(MessengerPane, {})
     })
 
     // The right edge's Scheduled jobs tile — the same one Bots puts beside the
@@ -14001,6 +14077,14 @@ export const __internals = {
   elementAt,
   $expanded,
   $listView,
+  // ── the pane's view switch (Personae ⇄ Perso) ──
+  $paneView,
+  DEFAULT_VIEW,
+  VIEW_KEY,
+  VIEW_MODES,
+  normalizeView,
+  setPaneView,
+  Toolbar,
   $archiveCut,
   allSessionKeys,
   archiveSession,

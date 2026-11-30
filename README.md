@@ -30,6 +30,7 @@ Right now, it is a plugin for the **Hermes Desktop** app.
 | 🖱️ **Right-click menus** | Profile, session, group heading — the same verbs in each |
 | 🖱️ **Profile-aware clicks** | A session under another profile moves the app there, and the tab strip follows |
 | ✅ **Multi-select** | Tick a set, then archive, delete, or Apropos them in one go |
+| 🔀 **Two views, one button** | The roster — a row per profile, its sessions under it — or **Perso**, every profile's sessions in one activity-ordered list. The button beside multi-select flips between them, and the pane remembers which you chose |
 | 🗂️ **Groups** | Named sections shared by both panes; an empty one explains how to fill it |
 | 🌱 **Apropos** *(beta)* | A fresh session that already knows the background of the ones you picked |
 | 🗑️ **Honest deletes** | Deleting a group never deletes sessions; a chain goes only when you say so |
@@ -114,6 +115,22 @@ one install and not the next. Getting here meant a rename (`messenger` → `pers
   Those are the contract with the backend and with Personae Mobile — renaming them
   would need a migration on both ends for no visible gain. Profile flags written by an
   older build are still read.
+
+---
+
+## 🔀 The two views
+
+One tab, two bodies, and the button beside multi-select flips between them.
+
+- **Personae** — the roster: a row per profile, expandable into that profile's sessions.
+- **Perso** — one flat list of *every* profile's sessions in activity order, each row
+  carrying its profile's picture and name, split into Unread / Running / Read.
+
+Both are the same pane over the same store. Multi-select, groups, Apropos, hide and
+archive behave identically on either side, because there is only one of each. The
+glyph shows where the press goes — `list-flat` means "Perso is one click away",
+`list-tree` means the roster is — and the choice is remembered per install, so a
+user who lives in the flat list is not handed the roster on every launch.
 
 ---
 

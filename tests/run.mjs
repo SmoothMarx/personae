@@ -7,7 +7,7 @@
  */
 
 import { createHash } from 'node:crypto'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { jsx } from 'react/jsx-runtime'
 
@@ -220,9 +220,9 @@ plugin.register(ctx)
 
 check('plugin id is the folder name', plugin.id === 'personae', `got ${plugin.id}`)
 check(
-  'four contributions: the roster pane, the flat-list pane, Scheduled jobs, and the chat-empty hero',
-  contributions.length === 4 &&
-    contributions.filter(c => c.area === 'panes').length === 3 &&
+  'three contributions: ONE pane carrying both views, Scheduled jobs, and the chat-empty hero',
+  contributions.length === 3 &&
+    contributions.filter(c => c.area === 'panes').length === 2 &&
     contributions.some(c => c.area === 'chat.empty'),
   contributions.map(c => `${c.id}:${c.area}`).join(', ')
 )
@@ -230,18 +230,18 @@ check(
 const pane = contributions.find(c => c.id === 'pane') || {}
 
 check('contribution area is "panes"', pane.area === 'panes', `got ${pane.area}`)
-// Two panes over one plugin: the roster keeps the plugin's own name, the flat
-// list is the view it grew (the user, 2026-11-12: merge them, sell it as two views).
-check('the roster tab keeps the plugin name', pane.title === 'Personae', `got ${pane.title}`)
-const listPane = contributions.find(c => c.id === 'perso') || {}
+check('the tab keeps the plugin name', pane.title === 'Personae', `got ${pane.title}`)
+// SUPERSEDED IN PLACE (2.3.0): the flat list used to be a SECOND tab
+// (`id: 'perso'`). the user, 2026-11-30: "include a button next to multi select to
+// change the view between personae and perso" — so the two views share one tab
+// and the toolbar button switches them. The check that pinned the second tab is
+// now the check that it is GONE: a surviving `perso` registration would put a
+// second, state-duplicating door back on the tab strip.
 check(
-  'the flat list is its own tab, hideable the same way',
-  listPane.title === 'Perso' &&
-    listPane.area === 'panes' &&
-    listPane.data?.hideOnly === true &&
-    listPane.data?.placement === 'left' &&
-    JSON.stringify(listPane.data) === JSON.stringify(pane.data),
-  JSON.stringify({ title: listPane.title, data: listPane.data })
+  'the flat list is a VIEW of this tab, not a tab of its own',
+  !contributions.some(c => c.id === 'perso') &&
+    contributions.filter(c => c.area === 'panes').length === 2,
+  contributions.filter(c => c.area === 'panes').map(c => c.id).join(', ')
 )
 check(
   'placement is left / 280px',
@@ -256,10 +256,19 @@ check(
 
 // ── 2. loading state ────────────────────────────────────────────────────────
 
-// MOST of this suite is about the flat list, which is now its own tab: render
-// THAT pane by default, and the roster explicitly where a check is about it.
-const render = () => renderToStaticMarkup(listPane.render())
-const renderRoster = () => renderToStaticMarkup(listPane.render())
+// ONE pane, two bodies: the suite renders the flat list (Perso) by default and
+// the roster where a check is about it, by setting the pane's own view atom —
+// the same atom the toolbar button writes.
+const render = () => {
+  __internals.$paneView.set('list')
+
+  return renderToStaticMarkup(pane.render())
+}
+const renderRoster = () => {
+  __internals.$paneView.set('roster')
+
+  return renderToStaticMarkup(pane.render())
+}
 
 let markup = render()
 
@@ -351,14 +360,93 @@ markup = render()
 const rosterMarkup = renderRoster()
 
 check(
-  'the roster view still has its own body, wired and rendering',
+  'the two views are two BODIES: profile rows in the roster, none in the flat list',
   rosterMarkup.includes('data-pane-scroll') &&
-    // The roster's own chrome — the profile filter row — is in it, and the flat
-    // list's count label ("N sessions") is NOT: two different bodies, one pane.
-    rosterMarkup.includes('data-profile-row') === markup.includes('data-profile-row') &&
-    // …and the flat list draws no profile rows, which is what makes them two views.
-    !markup.includes('data-profile-row'),
-  'roster mode lost its body'
+    (rosterMarkup.match(/data-profile-row/g) || []).length > 0 &&
+    (markup.match(/data-profile-row/g) || []).length === 0,
+  `roster rows ${(rosterMarkup.match(/data-profile-row/g) || []).length}, list rows ${(markup.match(/data-profile-row/g) || []).length}, roster has data-session ${rosterMarkup.includes('data-session=')}`
+)
+
+// ── the view switch: ONE pane, two bodies, one button ───────────────────────
+//
+// the user, 2026-11-30: "include a button next to multi select to change the view
+// between personae and perso". These checks pin the four things that make it a
+// control rather than a decoration: it is drawn in BOTH bodies, it names the
+// view it goes TO, it sits against the select toggle, and a press persists.
+
+const viewSwitchAt = markup.indexOf('data-view-switch')
+const selectAt = markup.indexOf('aria-label="Select sessions"')
+
+check(
+  'the view button is drawn in the flat list, beside the select toggle',
+  viewSwitchAt > 0 && selectAt > 0 && viewSwitchAt < selectAt,
+  `switch@${viewSwitchAt} select@${selectAt}`
+)
+check(
+  '…and in the roster, which is the body it switches away from',
+  rosterMarkup.includes('data-view-switch="roster"'),
+  rosterMarkup.slice(0, 120)
+)
+check(
+  'the label names the view the press GOES TO, not the one on screen',
+  markup.includes('Personae view — profiles, each with its sessions') &&
+    rosterMarkup.includes('Perso view — every profile’s sessions in one list') &&
+    !markup.includes('Perso view — every profile’s sessions in one list'),
+  'one of the two labels is attached to the wrong body'
+)
+check(
+  'a press flips the atom AND the stored preference',
+  (() => {
+    __internals.setPaneView('list')
+    const toList = __internals.$paneView.get() === 'list' && h.storage[__internals.VIEW_KEY] === 'list'
+
+    __internals.setPaneView('roster')
+    const back = __internals.$paneView.get() === 'roster' && h.storage[__internals.VIEW_KEY] === 'roster'
+
+    return toList && back
+  })(),
+  JSON.stringify({ stored: h.storage[__internals.VIEW_KEY], view: __internals.$paneView.get() })
+)
+check(
+  'an unknown stored value lands on the roster, never on a blank body',
+  __internals.normalizeView('nonsense') === 'roster' && __internals.normalizeView(undefined) === 'roster',
+  __internals.normalizeView('nonsense')
+)
+check(
+  'the stored view is what the next register() opens on',
+  (() => {
+    __internals.setPaneView('list')
+    plugin.register(ctx) // loadPrefs() re-reads storage, as a relaunch would
+    const openedOn = __internals.$paneView.get()
+
+    __internals.setPaneView('roster')
+
+    return openedOn === 'list'
+  })(),
+  `opened on ${__internals.$paneView.get()}`
+)
+// A static render cannot press anything, so the WIRE is asserted on the source:
+// a button that draws and does nothing is the failure mode this check exists
+// for (the same rule the select toggle follows).
+check(
+  '…and the press runs the pane’s own setter, not a local afterthought',
+  /onView: \(\) => setPaneView\(isRoster \? 'list' : 'roster'\)/.test(
+    readFileSync(new URL('./plugin.js', import.meta.url), 'utf8')
+  ),
+  'the Toolbar call site does not wire onView to setPaneView'
+)
+// The tooltip and the accessible name are two texts for one control: a screen
+// reader and a hovering user must not be told different things.
+check(
+  '…and its tooltip and its accessible name say the same thing',
+  (() => {
+    const src = readFileSync(new URL('./plugin.js', import.meta.url), 'utf8')
+    const tip = /label: toFlat \? t\('viewToList'\) : t\('viewToRoster'\)/.test(src)
+    const aria = /'aria-label': toFlat \? t\('viewToList'\) : t\('viewToRoster'\)/.test(src)
+
+    return tip && aria
+  })(),
+  'the view button’s tooltip and aria-label have drifted apart'
 )
 
 const rowNames = [...markup.matchAll(/data-profile="([^"]+)"/g)].map(m => m[1])
@@ -6354,7 +6442,10 @@ if (process.env.DUMP_GROUPS) {
   //     their spelling — they are the contract with the pane's backend and with
   //     Personae Mobile — and `migrateLegacyStorage()` carries saved storage
   //     across to the new id, so nothing is orphaned.
-  check('the plugin introduces itself as Perso', plugin.name === 'Perso', `got ${plugin.name}`)
+  // SUPERSEDED IN PLACE (2.3.0): the plugin used to introduce itself as
+  // 'Perso', the flat list's own name. The two are one plugin again — the tab,
+  // the manifest and the catalog all say Personae.
+  check('the plugin introduces itself as Personae', plugin.name === 'Personae', `got ${plugin.name}`)
   check('…and its tab label with it', pane.title === 'Personae', `got ${pane.title}`)
   check(
     'the plugin id is the repo name (the merged plugin IS Personae)',
@@ -7491,16 +7582,27 @@ const puts = server => server.calls.filter(call => call.method === 'PUT')
     src.slice(beginAt, beginEol)
   )
 
-  const mobileDir = process.env.PERSONAE_MOBILE_DIR || `${process.env.HOME}/Projects/personae-mobile`
+  // The phone and this plugin live in ONE working tree now
+  // (`~/Projects/Personae/{app,desktop-plugin}`), so the old sibling-repo path is
+  // only a fallback: a stale default made this check fail on a machine where the
+  // bytes were in fact identical, one directory over.
+  const mobileFile = [
+    process.env.PERSONAE_MOBILE_DIR && `${process.env.PERSONAE_MOBILE_DIR}/src/logic/markdown-text.js`,
+    `${process.env.HOME}/Projects/Personae/app/src/logic/markdown-text.js`,
+    `${process.env.HOME}/Projects/personae-mobile/src/logic/markdown-text.js`
+  ]
+    .filter(Boolean)
+    .find(file => existsSync(file))
+
   try {
-    const mobile = readFileSync(`${mobileDir}/src/logic/markdown-text.js`, 'utf8')
+    const mobile = readFileSync(mobileFile, 'utf8')
     check(
       '0.12.0 D1: the phone holds the same bytes as this plugin',
       hash(mobile) === MARKDOWN_TEXT_SHA256,
-      `${mobileDir}/src/logic/markdown-text.js`
+      mobileFile
     )
   } catch (error) {
-    check('0.12.0 D1: the phone holds the same bytes as this plugin', false, String(error))
+    check('0.12.0 D1: the phone holds the same bytes as this plugin', false, `${mobileFile} — ${error}`)
   }
 
   // The previews themselves: a roster line shows a message the way a reader reads it.
@@ -8891,7 +8993,7 @@ h.rest.byProfile = {}
   __internals.$listView.set(null)
   __internals.$archiveCut.set(null)
 
-  const flatMarkup = renderToStaticMarkup(listPane.render())
+  const flatMarkup = render()
 
   check(
     'the flat list asks for EVERY profile, at the flat page size',
@@ -8936,7 +9038,7 @@ h.rest.byProfile = {}
   // profile's by construction (the group store is keyed by profile), so every box
   // takes this shape.
   __internals.createSessionGroup('zulu', 'Boxed', ['z-1'])
-  const boxedMarkup = renderToStaticMarkup(listPane.render())
+  const boxedMarkup = render()
   const boxAt = boxedMarkup.indexOf('data-group-profile="zulu"')
   const boxRow = boxedMarkup.slice(boxedMarkup.indexOf('data-session="z-1"'))
 
@@ -9049,7 +9151,7 @@ h.rest.byProfile = {}
       __internals.$sessionGroups.set({})
       __internals.$hiddenSessions.set({})
       __internals.$sessionStates.set({ 'd-1': 'needs-input', 'z-1': 'working', 'old-1': 'idle' })
-      const mk2 = renderToStaticMarkup(listPane.render())
+      const mk2 = render()
       const order = [...mk2.matchAll(/data-divider="([^"]+)"/g)].map(m => m[1])
       __internals.$sessionStates.set({})
 
@@ -9061,7 +9163,7 @@ h.rest.byProfile = {}
       )
     })(),
     JSON.stringify({
-      dividers: [...(() => { try { return renderToStaticMarkup(listPane.render()) } catch (e) { return String(e) } })().matchAll(/data-divider="([^"]+)"/g)].map(m => m[1]),
+      dividers: [...(() => { try { return render() } catch (e) { return String(e) } })().matchAll(/data-divider="([^"]+)"/g)].map(m => m[1]),
       keys: Object.keys(h.queryResults).filter(k => k.startsWith('personae|sessions')),
       states: __internals.$sessionStates.get()
     })
@@ -9089,11 +9191,11 @@ h.rest.byProfile = {}
       __internals.$sessionStates.set({ 'read-me': 'unread' })
       __internals.$seen.set({})
 
-      const unreadMarkup = renderToStaticMarkup(listPane.render())
+      const unreadMarkup = render()
       const before = [...unreadMarkup.matchAll(/data-divider="([^"]+)"/g)].map(m => m[1]).join(',')
 
       __internals.noteSeen('read-me', (nowS - 300) * 1000)
-      const seenMarkup = renderToStaticMarkup(listPane.render())
+      const seenMarkup = render()
       const after = [...seenMarkup.matchAll(/data-divider="([^"]+)"/g)].map(m => m[1]).join(',')
 
       __internals.$seen.set({})
@@ -9114,7 +9216,7 @@ h.rest.byProfile = {}
         isError: false,
         isPending: false
       }
-      const only = renderToStaticMarkup(listPane.render())
+      const only = render()
       const dividers = [...only.matchAll(/data-divider="([^"]+)"/g)].map(m => m[1])
 
       return dividers.join(',') === 'read'
@@ -9136,7 +9238,7 @@ h.rest.byProfile = {}
         isError: false,
         isPending: false
       }
-      const quiet = renderToStaticMarkup(listPane.render())
+      const quiet = render()
       h.queryResults['personae|sessions|default|zulu|60'] = {
         data: { zulu: [{ id: 'z-1', last_active: nowS - 900, preview: 'y', title: 'Zulu chat' }] },
         error: null,
@@ -9157,7 +9259,7 @@ h.rest.byProfile = {}
     'the group heading is DRAGGABLE (data-item-drag on the heading)',
     (() => {
       __internals.createSessionGroup('zulu', 'Drag me', ['z-1'])
-      const dragMarkup = renderToStaticMarkup(listPane.render())
+      const dragMarkup = render()
       __internals.$sessionGroups.set({})
 
       return /data-item-drag="sessionGroup"/.test(dragMarkup)
@@ -9190,7 +9292,7 @@ h.rest.byProfile = {}
   // "Show more": the page is a door.
   const many = { zulu: Array.from({ length: 60 }, (_, i) => ({ id: `m-${i}`, last_active: nowS - i * 60, title: `m${i}` })) }
   h.queryResults['personae|sessions|default|zulu|60'] = { data: many, error: null, isError: false, isPending: false }
-  const capped = renderToStaticMarkup(listPane.render())
+  const capped = render()
 
   check(
     'fifty rows, then a DOOR to the rest',
@@ -9304,7 +9406,7 @@ h.rest.byProfile = {}
     stateRows.map(row => row.id)
   )
   __internals.$sessionStates.set({ 'in-read': 'idle', 'in-run': 'working', 'in-wait': 'needs-input' })
-  const boxed = renderToStaticMarkup(listPane.render())
+  const boxed = render()
 
   const inside = [...boxed.matchAll(/data-divider="([^"]+)" data-divider-in="([^"]*)"/g)]
 
@@ -9325,7 +9427,7 @@ h.rest.byProfile = {}
       __internals.$sessionGroups.set({})
       const single = __internals.createSessionGroup('zulu', 'All read', ['in-read'])
       __internals.$sessionStates.set({ 'in-read': 'idle' })
-      const one = renderToStaticMarkup(listPane.render())
+      const one = render()
       __internals.$sessionStates.set({})
 
       return new RegExp(`data-divider="read" data-divider-in="${single}"`).test(one)
