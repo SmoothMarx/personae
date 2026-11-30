@@ -1,17 +1,18 @@
 name: personae
-version: "2.2.0"
+version: "2.3.0"
 description: >-
-  Perso — one flat, activity-ordered list of every profile's sessions, each row
-  carrying the profile's picture and name. A copy of Personae with the roster
-  view replaced; it reads and writes the SAME state (groups, Apropos, hidden,
-  archive) so the two panes agree.
+  A messenger-style roster for Hermes Desktop: one row per profile with its live
+  sessions — and one button away, the same data as Perso, a single flat list of
+  every profile's sessions in activity order. Groups, Apropos, hidden and
+  archive are one store, so both views agree.
 author: SmoothMarx
 license: GPL-3.0-or-later
-homepage: https://github.com/SmoothMarx/perso
+homepage: https://github.com/SmoothMarx/personae
 kind: standalone
 platforms: []
 tags:
   - desktop
   - sessions
   - profiles
+  - roster
   - list
