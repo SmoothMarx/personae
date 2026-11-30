@@ -1881,6 +1881,15 @@ function refreshGroupedSessionLists() {
   void queryClient?.invalidateQueries?.({ queryKey: [ID, 'sessions'] })
 }
 
+/** ── SEAM ONLY since 2.4.0 ──────────────────────────────────────────────────
+ *  The pane never calls createGroupHere / createGroupNow / createSessionGroup /
+ *  renameSessionGroup / deleteSessionGroup any more: a box IS a desktop project,
+ *  so the document is written by `syncProjectGroups` from `projects.tree` and the
+ *  only local verbs left are chrome (colour, order, collapse, Apropos). These stay
+ *  as the store's low-level writer, which the harness uses to construct a
+ *  document without a backend — the same purpose `__internals` already serves.
+ *  The check "no hand-made-box authoring path survives in the pane" is scoped to
+ *  the pane for exactly this reason. */
 function createGroupHere(profile, sessionIds, options) {
   const made = createGroupNow(profile, sessionIds, options)
 
@@ -4641,7 +4650,7 @@ function menuTargets({ batchTicks, entry, selected, selecting, tickCount }) {
   return ticks
 }
 
-/** The members a "New session group" would file: every TICKED session of the
+/** The members a filing verb would MOVE: every TICKED session of the
  *  clicked row's profile. A group lives in one profile, so a cross-profile
  *  selection can only bring its own profile's share — and the token bar's own
  *  group verb already behaves that way. */
@@ -6626,10 +6635,10 @@ function sessionLabel(session) {
  *  Hide `eye-closed`, Mark as unread `mail`, Open/in-new-tab `browser`,
  *  in-new-window `link-external`. A verb core does not have takes a glyph from
  *  the app's wider menu vocabulary — Appearance is `symbol-color`, exactly what
- *  core's own sub-trigger beside it draws; Group `folder`; New session group
- *  `new-folder`; Copy id `copy`; Select `check`; Session `history`; Apropos
- *  `lightbulb`; Assign to project `project`. `Move to group` is `move`, the one
- *  name picked for the verb alone, since core has no move-a-session row.
+ *  core's own sub-trigger beside it draws; Copy id `copy`; Select `check`;
+ *  Session `history`; Apropos `lightbulb`; Assign to project `project`.
+ *  `Move to project` is `move`, the one name picked for the verb alone, since
+ *  core has no move-a-session row.
  *
  *  Every name is checked against the font the app pins (@vscode/codicons 0.0.45,
  *  see tests/icons.mjs): a glyph the font does not carry renders as NOTHING, and
@@ -13967,10 +13976,11 @@ function MessengerPane() {
         // Diagnostic while status not-updating is open: what the sweep saw live.
         liveTotal: liveInfo.total,
         liveWorking: liveInfo.working,
-        // Profile groups are a ROSTER verb: "New session group" is a different
-        // thing (a box of sessions) and keeps its own menu. This was dropped when
-        // the flat list took over the toolbar, which is why the roster lost the
-        // only way to make a group of profiles (Pedro, 2026-11-13).
+        // Profile groups are a ROSTER verb: filing a SESSION into a project is a
+        // different thing (a box, derived from the desktop's own tree) and keeps
+        // its own menu. This was dropped when the flat list took over the
+        // toolbar, which is why the roster lost the only way to make a group of
+        // profiles (Pedro, 2026-11-13).
         onNewGroup: isRoster
           ? () => {
               const id = createSection(nextSectionName())
