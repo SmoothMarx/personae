@@ -1251,7 +1251,7 @@ const TOP_LEVEL = [
   'Open',
   'Session',
   'Apropos (On that topic, beta)',
-  'Group',
+  'Move to project',
   'Appearance',
   'Assign to project'
 ]
@@ -1293,16 +1293,22 @@ check(
   })(),
   sessionMenu.slice(labelAt(sessionMenu, 'Archive'), labelAt(sessionMenu, 'Archive') + 300)
 )
+// SUPERSEDED IN PLACE (2.4.0): "Create group" is gone. A box is a desktop
+// project now, so the only Apropos verb left on one session is the transcript
+// one — a tick set gets the selection verb instead (asserted above).
 check(
-  'Apropos (On that topic) offers both weights',
-  menuLabel(sessionMenu, 'From this session') && menuLabel(sessionMenu, 'Create group')
+  'Apropos (On that topic) offers the transcript verb, and no group to create',
+  menuLabel(sessionMenu, 'From this session') && !menuLabel(sessionMenu, 'Create group')
 )
+// SUPERSEDED IN PLACE (2.4.0): the Group menu is "Move to project" and only that
+// — creating, naming and deleting a box belong to the desktop's projects, not to
+// this pane. The filing list itself only renders once the profile HAS boxes (a
+// projects.tree answer), which this fixture does not provide, so the trigger is
+// asserted here and the entries where a tree exists (see the parity section).
 check(
-  'Group offers creation and filing',
-  menuLabel(sessionMenu, 'New session group') &&
-    // The filing submenu only exists once the profile HAS groups, so its label
-    // is asserted where groups exist (see the parity section below) — at this
-    // point in the fixture zulu has none, which is itself the correct render.
+  'the filing menu is Move to project — no creation verb survives',
+  isSubmenuTrigger(sessionMenu, 'Move to project') &&
+    !menuLabel(sessionMenu, 'New session group') &&
     !menuLabel(sessionMenu, 'Move to group')
 )
 check('Appearance is a submenu', isSubmenuTrigger(sessionMenu, 'Appearance'))
@@ -1330,16 +1336,14 @@ const SESSION_GLYPHS = {
   'Assign to project': 'project',
   Branch: 'repo-forked',
   'Copy id': 'copy',
-  'Create group': 'new-folder',
   'Delete session…': 'trash',
   'Export…': 'cloud-download',
   'From this session': 'comment-discussion',
-  Group: 'folder',
   'Hide from Perso': 'eye-closed',
   'In new tab': 'browser',
   'In new window': 'link-external',
   'Mark as unread': 'mail',
-  'New session group': 'new-folder',
+  'Move to project': 'move',
   Open: 'browser',
   'Rename…': 'edit',
   Select: 'check',
@@ -3367,10 +3371,13 @@ check(
 )
 const loneRowMenu = aproposRowMenu({ tickCount: 0, selected: false, selecting: false })
 
+// SUPERSEDED IN PLACE (2.4.0): "Create group" is gone from this menu — a box is
+// a desktop project, so one session can only start a transcript child. The point
+// of the check survives: nothing ticked means the SINGLE-session weight.
 check(
-  'with nothing ticked both original weights are unchanged',
+  'with nothing ticked the single-session weight is the only one offered',
   loneRowMenu.includes('From this session') &&
-    loneRowMenu.includes('Create group') &&
+    !loneRowMenu.includes('Create group') &&
     !loneRowMenu.includes('From these')
 )
 
@@ -3450,68 +3457,41 @@ check(
 
 const readGroups = profile => __internals.profileSessionGroups(__internals.$sessionGroups.get(), profile)
 
-const madeId = __internals.createSessionGroup('zulu', '  Project X  ', ['a3'])
-
+// SUPERSEDED IN PLACE (2.4.0): createSessionGroup / renameSessionGroup /
+// deleteSessionGroup / moveSessionsToGroup were the AUTHORING path for a private
+// box. A box is a desktop project now, so nothing in the pane may call them: the
+// document is derived from `projects.tree` (syncProjectGroups) and the only local
+// verbs left are chrome (colour, order, collapse, Apropos). These checks used to
+// pin the authoring path; the surviving rules are the store's own (above) and the
+// model's (below).
 check(
-  'a new group is named, trimmed, and holds the session that made it',
-  Boolean(madeId) &&
-    readGroups('zulu').groups[0].name === 'Project X' &&
-    readGroups('zulu').members.a3 === madeId,
-  JSON.stringify(readGroups('zulu'))
-)
+  'no hand-made-box authoring path survives in the pane',
+  (() => {
+    const src = readFileSync(new URL('./plugin.js', import.meta.url), 'utf8')
+    // Every call site OUTSIDE the legacy helper definitions themselves.
+    const body = src.replace(/function (createSessionGroup|createGroupHere|createGroupNow|renameSessionGroup|deleteSessionGroup|moveSessionsToGroup)\s*\([\s\S]*?\n}\n/g, '')
+    const calls = ['createSessionGroup(', 'createGroupNow(', 'createGroupHere(', 'renameSessionGroup(', 'deleteSessionGroup(', 'moveSessionsToGroup(']
+      .filter(name => body.includes(name))
 
-check('a blank name writes nothing', __internals.createSessionGroup('zulu', '   ', ['a1']) === '')
-
-__internals.moveSessionsToGroup('zulu', ['a1', 'a2'], madeId)
-
-check(
-  'filing two sessions in at once lands them, and un-collapses the destination',
-  readGroups('zulu').members.a1 === madeId &&
-    readGroups('zulu').members.a2 === madeId &&
-    !readGroups('zulu').collapsed.includes(madeId),
-  JSON.stringify(readGroups('zulu'))
-)
-
-__internals.renameSessionGroup('zulu', madeId, 'Project Y')
-
-check(
-  'renaming a heading leaves its members alone',
-  readGroups('zulu').groups[0].name === 'Project Y' && readGroups('zulu').members.a1 === madeId
-)
-
-// A group id nobody has means ungrouped — never a silent no-op that leaves the
-// session buried in a group the user thought they were moving it out of.
-__internals.moveSessionsToGroup('zulu', ['a2'], 'sg-does-not-exist')
-
-check(
-  'moving to a group that is not there is a move OUT, never a lost session',
-  !('a2' in readGroups('zulu').members) && readGroups('zulu').members.a1 === madeId,
-  JSON.stringify(readGroups('zulu').members)
-)
-
-__internals.deleteSessionGroup('zulu', madeId)
-const afterDelete = readGroups('zulu')
-
-check(
-  'deleting a heading never deletes a session — they fall back to ungrouped',
-  afterDelete.groups.length === 0 && Object.keys(afterDelete.members).length === 0,
-  JSON.stringify(afterDelete)
+    return calls.length === 0
+  })(),
+  'a hand-made group authoring call is still wired'
 )
 
 const sgHeading = renderToStaticMarkup(
   jsx(__internals.SessionGroupHeading, {
-    block: { collapsed: false, id: 'sg-1', name: 'Alpha', sessions: [{ id: 'a1' }, { id: 'a2' }] },
-    onDelete: () => {},
-    onRename: () => {},
+    block: { collapsed: false, id: 'p-flux', name: 'Flux', sessions: [{ id: 'a1' }, { id: 'a2' }] },
     onToggle: () => {},
     profile: 'zulu'
   })
 )
 
 check(
-  'the session heading is a drop target, counts its sessions and carries the group verbs',
-  sgHeading.includes('data-drop-session-group="sg-1"') &&
-    ['Rename…', 'Delete group'].every(label => sgHeading.includes(label)),
+  'the session heading is a drop target, counts its sessions and carries ONLY the chrome verbs',
+  sgHeading.includes('data-drop-session-group="p-flux"') &&
+    sgHeading.includes('>2<') &&
+    ['Move up', 'Move down', 'Apropos this group', 'Group color'].every(label => sgHeading.includes(label)) &&
+    !['Rename…', 'Delete group'].some(label => sgHeading.includes(label)),
   sgHeading
 )
 
@@ -4668,6 +4648,20 @@ h.responses['session.create'] = params => {
 }
 h.responses['session.history'] = () => ({ count: 1, messages: [{ content: 'ask', role: 'user' }] })
 
+// 2.4.0: the boxes are the desktop's projects, so seed the tree BEFORE the
+// selection — the child's receipt names the project its sources already live in,
+// which is the whole point of dropping the private group.
+__internals.syncProjectGroups({
+  byProfile: { zulu: [{ id: 'z1' }, { id: 'z2' }] },
+  trees: {
+    zulu: {
+      projects: [{ id: 'p-flux', label: 'Flux', path: '/tmp/flux', sessionIds: ['z1', 'z2'] }],
+      active_id: null,
+      scoped_session_ids: ['z1', 'z2']
+    }
+  }
+})
+
 const madeGroups = await __internals.aproposSelection([
   { profile: 'zulu', session_id: 'z1', title: 'One' },
   { profile: 'zulu', session_id: 'z2', title: 'Two' }
@@ -4692,30 +4686,32 @@ check(
   selSeed.includes('(session z1)') && selSeed.includes('(session z2)') && selSeed.includes('2 sessions'),
   selSeed.slice(0, 240)
 )
+// SUPERSEDED IN PLACE (2.4.0): a multi-selection no longer mints a private
+// group. The child is seeded on the PROJECT both members already belong to, and
+// the box holds it because of its cwd — so the proof is that the link names that
+// project and that both members are claimed by the same box.
 check(
-  'the selection becomes a REAL apropos group holding its members and its child',
+  'the selection reaches the PROJECT its sources live in, and the child lands with them',
   (() => {
     const slice = __internals.profileSessionGroups(__internals.$sessionGroups.get(), 'zulu')
-    const group = slice.groups.find(entry => entry.apropos === true)
-
-    if (!group) {
-      return false
-    }
-
-    const held = Object.entries(slice.members)
-      .filter(([, id]) => id === group.id)
-      .map(([storedId]) => storedId)
+    const box = slice.members.z1
     const link = Object.entries(__internals.$apropos.get().zulu || {}).find(
-      ([, entry]) => entry.kind === 'group' && entry.groupId === group.id
+      ([, entry]) => entry.kind === 'group' && entry.groupId === box
     )
 
     return (
-      group.name.startsWith('Apropos: ') &&
-      ['z1', 'z2'].every(id => held.includes(id)) &&
+      box === 'p-flux' &&
+      slice.members.z2 === 'p-flux' &&
       Boolean(link) &&
-      held.includes(link[0])
+      // The link is keyed by the child's own id (the gateway's stored id for it),
+      // which is one of the creates this block performed.
+      created.some(params => String(params.stored_session_id || params.session_id) === String(link[0]))
     )
-  })()
+  })(),
+  JSON.stringify({
+    link: Object.entries(__internals.$apropos.get().zulu || {}).map(([id, e]) => [id, e.groupId]),
+    members: __internals.profileSessionGroups(__internals.$sessionGroups.get(), 'zulu').members
+  })
 )
 
 created.length = 0
