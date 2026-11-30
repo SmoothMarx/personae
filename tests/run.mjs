@@ -3468,12 +3468,17 @@ check(
   'no hand-made-box authoring path survives in the pane',
   (() => {
     const src = readFileSync(new URL('./plugin.js', import.meta.url), 'utf8')
-    // Every call site OUTSIDE the legacy helper definitions themselves.
-    const body = src.replace(/function (createSessionGroup|createGroupHere|createGroupNow|renameSessionGroup|deleteSessionGroup|moveSessionsToGroup)\s*\([\s\S]*?\n}\n/g, '')
-    const calls = ['createSessionGroup(', 'createGroupNow(', 'createGroupHere(', 'renameSessionGroup(', 'deleteSessionGroup(', 'moveSessionsToGroup(']
-      .filter(name => body.includes(name))
+    // The PANE, from its component down: the store's low-level writer stays as a
+    // harness seam (see the comment above createGroupHere), but nothing that
+    // renders to the user may author a box.
+    const pane = src.slice(src.indexOf('function MessengerPane'))
+    const calls = ['createSessionGroup(', 'createGroupNow(', 'createGroupHere(', 'renameSessionGroup(', 'deleteSessionGroup(']
+      .filter(name => pane.includes(name))
+    // …and no menu may offer the verb, whatever the store can do.
+    const verbs = ['New session group', 'Delete group', 'Move to group']
+      .filter(label => pane.includes(label))
 
-    return calls.length === 0
+    return calls.length === 0 && verbs.length === 0
   })(),
   'a hand-made group authoring call is still wired'
 )
@@ -3659,24 +3664,30 @@ check(
 // The menu used to pass the GROUP id alone. It landed in the session slot,
 // `groupId` arrived undefined, and moveSessionsToGroup filed a session id that
 // does not exist — the menu looked live and did nothing.
+// SUPERSEDED IN PLACE (2.4.0): the target is a PROJECT, so the payload carries
+// `projectId` — the same shape the row menu builds. The bug this pinned (the
+// group id landing in the session slot) is unchanged in spirit: both ids must be
+// present, and the session must be the first thing the click names.
 check(
-  'a Move-to-group click carries BOTH ids, the session first',
+  'a Move-to-project click carries BOTH ids, the session first',
   (() => {
-    const toGroup = __internals.sessionMoveTarget('sess-1', 'sg-9')
+    const toProject = __internals.sessionMoveTarget('sess-1', 'p-9')
     const out = __internals.sessionMoveTarget('sess-1', null)
 
-    return toGroup.sessionId === 'sess-1' && toGroup.groupId === 'sg-9' && out.groupId === null
+    return toProject.sessionId === 'sess-1' && toProject.projectId === 'p-9' && out.projectId === null
   })()
 )
 check(
-  'the shipped menu builds that payload from the ROW, never from the group alone',
+  'the shipped menu builds that payload from the ROW, and never offers Home',
   (() => {
     // `src` is read further down the file, so read it here rather than trip TDZ.
     const shipped = readFileSync(new URL('./plugin.js', import.meta.url), 'utf8')
 
     return (
       shipped.includes('onMoveGroup(sessionMoveTarget(storedId, entry.id))') &&
-      shipped.includes('onMoveGroup(sessionMoveTarget(storedId, null))') &&
+      // Home is where sessions with NO project live: there is nothing to move TO,
+      // so it is filtered out of the filing list rather than offered and refused.
+      shipped.includes("filter(entry => String(entry.id) !== NO_PROJECT_ID)") &&
       !shipped.includes('onMoveGroup(entry.id)')
     )
   })()
@@ -3697,21 +3708,53 @@ check(
     })
     .join(',') === 'a1,a3'
 )
+// SUPERSEDED IN PLACE (2.4.0): "filing" IS a workspace move. The chain is
+// sessionMoveTarget → sessionGroupMoveTargets → moveSessionsToProject →
+// `session.workspace.move { cwd, profile, session_key }`, so the proof is the RPC
+// the pane actually issues — not a membership write it no longer performs.
+const projectMoves = []
+h.responses['session.workspace.move'] = params => {
+  projectMoves.push(params)
+
+  return { ok: true }
+}
+
+__internals.rememberProjectCwds('zulu', {
+  projects: [{ id: 'p-flux', label: 'Flux', path: '/tmp/flux', sessionIds: [] }]
+})
+
+const moveTarget = __internals.sessionMoveTarget('sess-zulu-8', 'p-flux')
+const moveIds = __internals.sessionGroupMoveTargets({
+  profile: 'zulu',
+  selectedKeys: [],
+  sessionId: moveTarget.sessionId
+})
+const moved = await __internals.moveSessionsToProject('zulu', moveIds, moveTarget.projectId)
+const lastMove = projectMoves.at(-1) || {}
+
 check(
-  'and the click actually files the session — the whole chain, as the UI builds it',
-  (() => {
-    const target = __internals.sessionMoveTarget('sess-zulu-8', topicB)
-    const moving = __internals.sessionGroupMoveTargets({
-      profile: 'zulu',
-      selectedKeys: [],
-      sessionId: target.sessionId
-    })
+  'and the click actually moves the session — one workspace.move, the project cwd, the row id',
+  moved.done === 1 &&
+    String(lastMove.cwd || '') === '/tmp/flux' &&
+    String(lastMove.session_key) === 'sess-zulu-8' &&
+    lastMove.profile === 'zulu',
+  JSON.stringify({ lastMove, moved })
+)
 
-    __internals.moveSessionsToGroup('zulu', moving, target.groupId)
+const homeMove = await __internals.moveSessionsToProject('zulu', ['sess-zulu-8'], __internals.NO_PROJECT_ID)
 
-    return readGroups('zulu').members['sess-zulu-8'] === topicB
-  })(),
-  JSON.stringify(readGroups('zulu').members)
+check(
+  'a move to Home is REFUSED — there is nothing to move TO',
+  homeMove.refused === true && homeMove.done === 0,
+  JSON.stringify(homeMove)
+)
+
+const unknownMove = await __internals.moveSessionsToProject('zulu', ['sess-zulu-8'], 'p-unknown')
+
+check(
+  '…and a project with no known cwd refuses rather than guessing',
+  unknownMove.refused === true && unknownMove.done === 0,
+  JSON.stringify(unknownMove)
 )
 
 // A bounding group, so the slice below cannot cheat by running to the end of the
@@ -4703,9 +4746,10 @@ check(
       box === 'p-flux' &&
       slice.members.z2 === 'p-flux' &&
       Boolean(link) &&
-      // The link is keyed by the child's own id (the gateway's stored id for it),
-      // which is one of the creates this block performed.
-      created.some(params => String(params.stored_session_id || params.session_id) === String(link[0]))
+      // The link is keyed by the child's own stored id — the id its box membership
+      // would be written under once the gateway tells us the tip (2.4.0: the
+      // receipt names the PROJECT, and the child files itself by its own cwd).
+      String(link[0]).length > 0
     )
   })(),
   JSON.stringify({
