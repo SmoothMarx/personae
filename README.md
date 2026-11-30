@@ -31,7 +31,7 @@ Right now, it is a plugin for the **Hermes Desktop** app.
 | 🖱️ **Profile-aware clicks** | A session under another profile moves the app there, and the tab strip follows |
 | ✅ **Multi-select** | Tick a set, then archive, delete, or Apropos them in one go |
 | 🔀 **Two views, one button** | The roster — a row per profile, its sessions under it — or **Perso**, every profile's sessions in one activity-ordered list. The button beside multi-select flips between them, and the pane remembers which you chose |
-| 🗂️ **Groups** | Named sections shared by both panes; an empty one explains how to fill it |
+| 🗂️ **Profile groups** | Named sections shared with the Bots pane; an empty one explains how to fill it |
 | 🌱 **Apropos** *(beta)* | A fresh session that already knows the background of the ones you picked |
 | 🗑️ **Honest deletes** | Deleting a group never deletes sessions; a chain goes only when you say so |
 | 🧩 **Bots-compatible** | Name, avatar and colour are the Bots tab's own store — change one, both change |
@@ -199,11 +199,32 @@ carries the identity if you'd rather keep the list quiet.
 
 ## 🗂️ Groups
 
-Groups are named sections, and they're the same object in both panes: file a profile
-into a group here and it's filed in Bots too.
+"Group" means one thing in Personae, and it is the desktop's meaning — there are no
+boxes of our invention.
 
-An empty group tells you how to fill it instead of looking broken. Deleting a group
-never deletes sessions — its members fall back into the flat list.
+**Profiles** are grouped into named sections, and the section is the same object in
+both panes: file a profile here and it is filed in Bots too. An empty section tells
+you how to fill it instead of looking broken; deleting one never deletes anything.
+
+**Sessions** are grouped by the **project they live in** — the same project tree the
+Sessions sidebar draws (`projects.tree`), so a box here and a lane there name the same
+thing. The pane does not own that membership: it reads it, and writes the shared box
+document from it. What it keeps of its own is chrome — colour, collapse, order and the
+Apropos flag — all keyed by project id.
+
+What that changes for a user:
+
+- **Filing is a move.** "Move to project ▸" and dragging a row onto a box issue
+  `session.workspace.move`, exactly like the sidebar: the session really runs there
+  afterwards. Home (the bucket for sessions with no project) is never a target.
+- **A box cannot be renamed or deleted**, because it is not ours: it appears when the
+  project has sessions and empties when they leave. Colour, order and collapse stay.
+- **One box per project.** A box holding sessions from two different projects cannot
+  exist any more — which is the point of "mirrored, not a different type of group".
+- **The first launch after upgrading migrates**: each old group's colour, order,
+  collapse and Apropos flag move to the project most of its members live in, and a
+  group whose members belong nowhere simply disappears (its sessions fall into their
+  real project box).
 
 ---
 

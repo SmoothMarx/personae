@@ -481,7 +481,7 @@ const AVATAR_ROW_SIZE = 17
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.3.0'
+const BUILD = '2.4.0'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 14
@@ -13542,8 +13542,8 @@ function MessengerPane() {
         return aproposCreateGroup(list).then(made => {
           if (made.length) {
             // The drill-down closes on a created child: the session it seeds is
-            // filed by its own cwd, so there is no group to open for renaming
-            // (2.4.0 — a box is a desktop project, `setRenamingGroup` is gone).
+            // filed by its own cwd, so there is no group to open for renaming —
+            // 2.4.0 has no group of ours to rename at all.
             $listView.set(null)
           }
 
@@ -13554,7 +13554,7 @@ function MessengerPane() {
       // project — one real `session.workspace.move`, not a private membership
       // write. The target carries `projectId`; a Home target is refused inside
       // `moveSessionsToProject` (there is nothing to move TO).
-      onMoveToProject: (name, payload, keys) =>
+      onMoveGroup: (name, payload, keys) =>
         moveSessionsToProject(
           name,
           sessionGroupMoveTargets({ profile: name, selectedKeys: keys, sessionId: payload?.sessionId }),
