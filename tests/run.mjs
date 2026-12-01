@@ -10551,15 +10551,27 @@ check(
 // ── 2.12.2: the rail makes way, and the bot's DM is fetched by title ────────
 
 check(
-  'a rail drag opens a GAP at the insertion point, so the others make way',
+  'a rail drag opens a GAP (no marker line) that SLIDES the others into place',
   (() => {
     const src = readFileSync(new URL('./plugin.js', import.meta.url), 'utf8')
 
     return (
       /const makeWay = Boolean\(held\) && String\(gapBeforeName/.test(src) &&
-      /style: makeWay \? \{ marginTop: RAIL_MAKE_WAY \}/.test(src) &&
-      src.includes("'data-rail-gap'")
+      /marginTop: makeWay \? RAIL_MAKE_WAY : 0/.test(src) &&
+      src.includes("transition: 'margin-top 150ms ease-out'") &&
+      // the marker line is gone on purpose: the gap itself says where it lands
+      !src.includes("'data-rail-gap'")
     )
+  })()
+)
+check(
+  'a running session breathes on the profile dot — a pulse, never a colour',
+  (() => {
+    const src = readFileSync(new URL('./plugin.js', import.meta.url), 'utf8')
+
+    // both cells: the rail disc AND the roster row's lead dot
+    return (src.match(/rollup\??\.pulse && rollup\.state === 'idle' && 'animate-pulse'/g) || []).length === 2 &&
+      /pulse: counts\.working > 0/.test(src)
   })()
 )
 
