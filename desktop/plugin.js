@@ -481,7 +481,7 @@ const AVATAR_ROW_SIZE = 17
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.9.0'
+const BUILD = '2.10.0'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 14
@@ -7703,7 +7703,9 @@ function sessionGroupMenuEntries({
   groupCount,
   index,
   onApropos,
-  onMove
+  onDelete,
+  onMove,
+  owned
 }) {
   return [
     // 2.4.0: the box IS a desktop project, so the verbs that created, named or
@@ -7727,6 +7729,22 @@ function sessionGroupMenuEntries({
     // with a digest of every member. On an Apropos group this is "start ANOTHER
     // child" (The reviewer, 2026-10-10: "Right-clicking the header allows the user to
     // create a new child session.").
+    // A box the PLUGIN owns (a session group made by "+ → New session group")
+    // can be deleted, because it is ours. A PROJECT box cannot: its membership is
+    // the desktop's project tree, so there is nothing here to delete — its id is
+    // a project id and this entry never appears (the user, 2026-12-01: "add an option
+    // to delete a session group").
+    ...(owned
+      ? [
+          {
+            key: 'delete',
+            label: 'Delete group',
+            separatorBefore: true,
+            variant: 'destructive',
+            onSelect: onDelete
+          }
+        ]
+      : []),
     {
       key: 'apropos',
       // One verb, two names, because it is two different acts to the user: on a
@@ -7811,6 +7829,7 @@ function SessionGroupHeading({
   groupCount,
   index,
   onApropos,
+  onDelete,
   onDragStart,
   onMove,
   onToggle,
@@ -7834,7 +7853,10 @@ function SessionGroupHeading({
     groupCount,
     index,
     onApropos: () => onApropos(block),
-    onMove
+    onDelete: () => onDelete?.(block),
+    onMove,
+    // `sg-…` is what createSessionGroup mints; a project box carries a project id.
+    owned: String(block.id || '').startsWith('sg-')
   })
   // The header IS the boxes' handle: left-click collapses it (the button),
   // right-click colours the group. Same wrapper-owns-the-trigger shape as
@@ -8503,6 +8525,9 @@ const RAIL_FACE = 26
  *  press feels like a drag rather than a wait. */
 const HOLD_MS = 320
 
+/** How far a press has to travel before it is a DRAG and not a click. */
+const DRAG_ARM_PX = 4
+
 /** The flat list's profile rail: one disc per profile, "All" on top.
  *
  *  A FILTER, not decoration: pressing a disc narrows the list below it to that
@@ -8601,32 +8626,74 @@ function ProfileRail({
   t
 }) {
   const isOn = name => (name ? name === selected : !selected)
-  // The long-press gate. A disc's CLICK filters; only a deliberate hold (HOLD_MS)
-  // arms a re-order, so an accidental nudge can never rearrange the rail.
+  // PLAIN press-and-drag (the user, 2026-12-01: "use plain press and drag, no need
+  // for a long press"). The previous gesture was wrong twice: it waited for a
+  // hold, and it listened for movement ON THE DISC — so it died on the first pixel
+  // of every real drag, when the pointer left the 40px circle. The listeners now
+  // live on the WINDOW for the life of the gesture; a press that never moves is
+  // still a click, and the click is still the filter.
   const [held, setHeld] = useState('')
   const [over, setOver] = useState(null)
-  const holdRef = useRef(null)
-  // The gesture's own truth, in refs: `over` is a render behind on the frame the
-  // pointer is released (setOver is async), and a drag that ends must NOT also be
-  // a click — the disc's click is the FILTER, so without this a re-order silently
-  // narrowed the list and looked like "dnd doesn't work" (the user, 2026-12-01).
   const heldRef = useRef('')
   const overRef = useRef(null)
   const draggedRef = useRef(false)
 
-  const clearHold = () => {
-    if (holdRef.current) {
-      clearTimeout(holdRef.current)
-      holdRef.current = null
-    }
-  }
-
   const endDrag = () => {
-    clearHold()
     heldRef.current = ''
     overRef.current = null
     setHeld('')
     setOver(null)
+  }
+
+  const beginRailDrag = (event, name) => {
+    if (event.pointerType === 'mouse' && event.button !== 0) {
+      return
+    }
+
+    const startX = event.clientX
+    const startY = event.clientY
+
+    const move = ev => {
+      if (!heldRef.current) {
+        // The arm threshold: below it nothing has happened, so a click stays a click.
+        if (Math.abs(ev.clientX - startX) < DRAG_ARM_PX && Math.abs(ev.clientY - startY) < DRAG_ARM_PX) {
+          return
+        }
+
+        heldRef.current = name
+        draggedRef.current = true
+        setHeld(name)
+      }
+
+      const under = document.elementFromPoint?.(ev.clientX, ev.clientY)
+      const target = railDragTarget({ clientY: ev.clientY, name, under })
+
+      if (target) {
+        overRef.current = target
+        setOver(target)
+      }
+    }
+
+    const up = () => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+      window.removeEventListener('pointercancel', up)
+
+      const dragged = heldRef.current
+      const target = overRef.current
+
+      if (dragged && target?.groupId) {
+        onFileInto?.(dragged, target.groupId)
+      } else if (dragged && target) {
+        onReorder?.(dragged, target.name, target.before)
+      }
+
+      endDrag()
+    }
+
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+    window.addEventListener('pointercancel', up)
   }
 
   const disc = (key, node, rollup, title, row) => {
@@ -8651,76 +8718,7 @@ function ProfileRail({
           ? {
               'data-rail-drag': held === row.name ? 'true' : 'false',
               'data-rail-item': row.name,
-              onPointerDown: event => {
-                if (event.pointerType === 'mouse' && event.button !== 0) {
-                  return
-                }
-
-                clearHold()
-                // Capture on the HOLD, not on the press: until the gesture is a
-                // drag, the disc must still be able to lose the pointer (a click
-                // that wanders off is a cancelled click, not a drag).
-                holdRef.current = setTimeout(() => {
-                  heldRef.current = row.name
-                  draggedRef.current = true
-                  setHeld(row.name)
-                  event.currentTarget?.setPointerCapture?.(event.pointerId)
-                }, HOLD_MS)
-              },
-              onPointerLeave: clearHold,
-              onPointerMove: event => {
-                if (!held) {
-                  return
-                }
-
-                const under = document.elementFromPoint?.(event.clientX, event.clientY)
-                // A GROUP HEADER is a drop target of its own: dropping a disc on it
-                // FILES the profile into that group (the Discord gesture), while a
-                // drop on another disc re-orders. Two verbs, two targets, one
-                // long-press.
-                const hitGroup = under?.closest?.('[data-rail-group]')
-
-                if (hitGroup) {
-                  const groupId = hitGroup.getAttribute('data-rail-group')
-
-                  if (groupId) {
-                    overRef.current = { groupId }
-                    setOver(overRef.current)
-                  }
-
-                  return
-                }
-
-                const hitItem = under?.closest?.('[data-rail-item]')
-
-                if (!hitItem) {
-                  return
-                }
-
-                const name = hitItem.getAttribute('data-rail-item')
-
-                if (!name || name === held) {
-                  return
-                }
-
-                const box = hitItem.getBoundingClientRect()
-
-                overRef.current = { before: event.clientY < box.top + box.height / 2, name }
-                setOver(overRef.current)
-              },
-              onPointerUp: () => {
-                const name = heldRef.current
-                const target = overRef.current
-
-                if (name && target?.groupId) {
-                  onFileInto?.(name, target.groupId)
-                } else if (name && target) {
-                  onReorder?.(name, target.name, target.before)
-                }
-
-                endDrag()
-              },
-              onPointerCancel: endDrag
+              onPointerDown: event => beginRailDrag(event, row.name)
             }
           : {}),
         'data-profile-filter': key || 'all',
@@ -9096,6 +9094,7 @@ function PersoList({
                       })
                     )
                   },
+                  onDelete: () => deleteSessionGroup(item.profile, block.id),
                   onMove: delta => handlers.onMoveGroupOrder(item.profile, block.id, delta),
                   onToggle: id => handlers.onToggleGroup(item.profile, id),
                   profile: item.profile,
@@ -10348,10 +10347,82 @@ function AddProfilesDialog({ onClose, onToggle, open, profiles, section }) {
  *  settings button, that will open a modal. we will figure out what to put in the
  *  modal in the meantime". The one thing it carries is the build stamp, which used
  *  to sit over the list as a title and is the fact that proves which bytes run. */
+/** What a pointer over the rail means, as data: `{groupId}` when it is over a
+ *  group head, `{before, name}` when it is over another disc, `null` otherwise.
+ *  Pure — the caller reads the element with `document.elementFromPoint`, so a test
+ *  can drive every branch without a browser (the gesture itself is only wiring).
+ */
+function railDragTarget({ clientY, name, under }) {
+  const hitGroup = under?.closest?.('[data-rail-group]')
+
+  if (hitGroup) {
+    const groupId = hitGroup.getAttribute('data-rail-group')
+
+    return groupId ? { groupId } : null
+  }
+
+  const hitItem = under?.closest?.('[data-rail-item]')
+
+  if (!hitItem) {
+    return null
+  }
+
+  const target = hitItem.getAttribute('data-rail-item')
+
+  if (!target || target === name) {
+    return null
+  }
+
+  const box = hitItem.getBoundingClientRect?.()
+
+  if (!box) {
+    return null
+  }
+
+  return { before: clientY < box.top + box.height / 2, name: target }
+}
+
+/** The picker's groups: the profile sections in their own order, then one group
+ *  for the profiles that are in none. A section with no members is not a group
+ *  here — the picker exists to offer CHOICES, and an empty heading offers none. */
+function pickerGroups({ filed, rows, sections, t }) {
+  const map = filed || {}
+  const list = Array.isArray(rows) ? rows : []
+  const groups = []
+
+  for (const section of Array.isArray(sections) ? sections : []) {
+    const inside = list.filter(row => map[row.name] === section.id)
+
+    if (inside.length) {
+      groups.push({ id: String(section.id), name: section.name, rows: inside })
+    }
+  }
+
+  const loose = list.filter(row => !map[row.name])
+
+  if (loose.length) {
+    groups.push({ id: '', name: t ? t('ungrouped') : 'Ungrouped', rows: loose })
+  }
+
+  // A profile filed under a section that no longer exists still has to be
+  // reachable: anything unfiled by name lands in the loose group.
+  const placed = new Set(groups.flatMap(group => group.rows.map(row => row.name)))
+
+  if (placed.size < list.length) {
+    groups.push({
+      id: '',
+      name: t ? t('ungrouped') : 'Ungrouped',
+      rows: list.filter(row => !placed.has(row.name))
+    })
+  }
+
+  return groups
+}
+
 /** "New session → which profile?" — the SDK's dropdown has no submenu family, so
  *  the list of profiles is a dialog. Same two clicks as a submenu, and it can show
  *  the profile's own picture, which a menu row cannot. */
-function NewSessionDialog({ onClose, onPick, open, rows, t }) {
+function NewSessionDialog({ groups, onClose, onPick, open, rows, t }) {
   return jsx(Dialog, {
     onOpenChange: value => {
       if (!value) {
@@ -10377,8 +10448,24 @@ function NewSessionDialog({ onClose, onPick, open, rows, t }) {
             ]
           }),
           jsx('div', {
-            className: 'grid max-h-96 grid-cols-4 gap-1.5 overflow-y-auto',
-            children: (rows || []).map(row =>
+            className: 'grid max-h-96 gap-3 overflow-y-auto',
+            children: (groups?.length ? groups : [{ id: '', name: '', rows: rows || [] }]).map(group =>
+              jsxs(
+                'div',
+                {
+                  'data-picker-group': group.id || 'ungrouped',
+                  className: 'grid gap-1.5',
+                  children: [
+                    group.name
+                      ? jsx('p', {
+                          className:
+                            'text-[0.625rem] font-semibold uppercase tracking-wider text-(--ui-text-quaternary)',
+                          children: group.name
+                        })
+                      : null,
+                    jsx('div', {
+                      className: 'grid grid-cols-4 gap-1.5',
+                      children: group.rows.map(row =>
               jsxs(
                 RowButton,
                 {
@@ -10398,8 +10485,14 @@ function NewSessionDialog({ onClose, onPick, open, rows, t }) {
                     )
                   ]
                 },
-                `pick-${row.name}`
-              )
+                        `pick-${row.name}`
+                      )
+                    )
+                  })
+                ]
+              },
+              `picker-${group.id || 'ungrouped'}`
+            )
             )
           })
         ]
@@ -13940,6 +14033,19 @@ function MessengerPane() {
   // The rail narrows whichever map feeds the list — the hits while a search is
   // live, the recent page otherwise — so a needle and a profile compound
   // instead of one silently winning (see ProfileRail).
+  // Which profile section (bot group) each profile is filed in — read once, so the
+  // rail's blocks and the new-session picker can never disagree about a group.
+  const filedByProfile = Object.fromEntries(
+    rows
+      .map(row => {
+        const fromBots = row?.botsMeta && row.botsMeta.sectionId ? String(row.botsMeta.sectionId) : ''
+        const id = fromBots || String((model.members || {})[row.name] || '')
+
+        return id ? [row.name, id] : null
+      })
+      .filter(Boolean)
+  )
+
   const flatSource = restrictByProfile(searching ? hits : byProfile, railProfile)
   const nothingInProfile =
     Boolean(railProfile) && !searching && Object.keys(flatSource).length === 0
@@ -14709,8 +14815,9 @@ function MessengerPane() {
     body = jsxs('div', {
       // The rail sits BESIDE the list, not above it: the pane is a 280px
       // column, and a horizontal strip of twenty-six faces would eat a row of
-      // the list it is filtering.
-      className: 'flex min-w-0 items-stretch',
+      // the list it is filtering. `min-h-0 flex-1` is what makes both columns
+      // scrollable on their own inside a pane that no longer scrolls.
+      className: 'flex min-h-0 min-w-0 flex-1 items-stretch',
       children: [
         jsx(ProfileRail, {
           // The Discord layout: groups in the SECTIONS' order, members under an
@@ -14719,16 +14826,7 @@ function MessengerPane() {
           // (the user, 2026-12-01: "these options should apply to both views").
           blocks: railBlocks({
             collapsed: model.collapsed || [],
-            filed: Object.fromEntries(
-              rows
-                .map(row => {
-                  const fromBots = row?.botsMeta && row.botsMeta.sectionId ? String(row.botsMeta.sectionId) : ''
-                  const id = fromBots || String((model.members || {})[row.name] || '')
-
-                  return id ? [row.name, id] : null
-                })
-                .filter(Boolean)
-            ),
+            filed: filedByProfile,
             order: profileOrder,
             rows,
             sections: model.sections || []
@@ -14758,7 +14856,9 @@ function MessengerPane() {
           t
         }, 'profile-rail'),
         jsxs('div', {
-          className: 'grid min-w-0 flex-1 grid-cols-1',
+          // The list column is its own scroller, and the box a drag auto-scrolls.
+          'data-pane-scroll': '',
+          className: 'grid min-h-0 min-w-0 flex-1 grid-cols-1 content-start overflow-y-auto overflow-x-hidden',
           children: [
             // A profile with nothing in the page is an ANSWER, not a blank
             // body: without this the filtered list reads as "loading" forever.
@@ -14820,8 +14920,17 @@ function MessengerPane() {
     // `data-pane-scroll` marks the box a drag auto-scrolls (see the move
     // handler): a ten-row list is taller than the pane, so without it the rows
     // past the fold cannot be reached while a grip is held.
-    'data-pane-scroll': '',
-    className: 'flex h-full min-h-0 flex-col overflow-y-auto overflow-x-hidden text-sm',
+    // TWO scroll regions in the Perso view: the rail and the list, each its own
+    // (the user, 2026-12-01: "rail scrolling is not separate yet, only one scroll for
+    // both lists"). That needs the PANE to stop scrolling and the BODY to be the
+    // bounded box — a `min-h-0 flex-1` row inside `overflow-hidden` — otherwise the
+    // rail's `overflow-y-auto` has no height to overflow and grows with the list.
+    // The roster is untouched: it has no rail, so it keeps the pane's own scroll.
+    ...(isRoster ? { 'data-pane-scroll': '' } : {}),
+    className: cn(
+      'flex h-full min-h-0 flex-col overflow-x-hidden text-sm',
+      isRoster ? 'overflow-y-auto' : 'overflow-hidden'
+    ),
     children: [
       jsx(Toolbar, {
         // The toolbar's unit here is the SESSION: this list is every profile's
@@ -14883,6 +14992,15 @@ function MessengerPane() {
         toasts
       }),
       jsx(NewSessionDialog, {
+        // The picker is grouped by the same BOT GROUPS the rail and the roster use
+        // (the user, 2026-12-01: "session picker modal, use the bot groups to group
+        // them in the modal as well").
+        groups: pickerGroups({
+          filed: filedByProfile,
+          rows,
+          sections: model.sections || [],
+          t
+        }),
         onClose: () => $newSessionOpen.set(false),
         onPick: name => newSession(name),
         open: newSessionOpen,
@@ -15389,6 +15507,8 @@ export const __internals = {
   $listView,
   // ── the pane's view switch (Personae ⇄ Perso) ──
   $paneView,
+  pickerGroups,
+  railDragTarget,
   $newSessionOpen,
   $profileOrder,
   $settingsOpen,
