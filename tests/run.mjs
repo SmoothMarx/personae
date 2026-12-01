@@ -835,10 +835,14 @@ check(
     .join(',') === 'old'
 )
 check(
-  'the profile filter narrows to the picked profile',
+  // SUPERSEDED IN PLACE (2.6.0): the profile axis left the filter model entirely.
+  // The rail narrows the LIST (setPersoProfile → restrictByProfile, pinned
+  // elsewhere); the roster draws one row per profile, so it needed no second
+  // checklist — and a stray `profiles` key must now be IGNORED, not honoured.
+  'the filter model has no profile axis — a stray key changes nothing',
   visibleRows(FIX, { activity: 'all', kind: 'all', matchesByProfile: {}, nowMs: nowSec * 1000, profiles: ['default'], query: '' })
     .map(r => r.name)
-    .join(',') === 'default'
+    .join(',') === FIX.map(r => r.name).join(',')
 )
 check(
   'a query matches the profile name',
@@ -9984,6 +9988,105 @@ check(
     )
   })(),
   'the modal does not open, or does not close'
+)
+
+// ── 2.6.0: the rail's own order, its own menu, and one profile filter ────────
+// Pedro, 2026-12-01: "in the vertical profile list, allow the user to long-press
+// and drag a profile in order to change the sorting order", "give right-click menu
+// to the vertical profile list items", "remove the profile list from the filter
+// button".
+
+const RAIL_ROWS = [{ name: 'zulu' }, { name: 'default' }, { name: 'kilo' }]
+
+check(
+  'the saved order wins, and a profile it has never seen is APPENDED, never hidden',
+  (() => {
+    const ordered = __internals.orderProfiles(RAIL_ROWS, ['kilo', 'zulu']).map(row => row.name)
+
+    return ordered.join(',') === 'kilo,zulu,default'
+  })(),
+  __internals.orderProfiles(RAIL_ROWS, ['kilo', 'zulu']).map(r => r.name).join(',')
+)
+check(
+  'a stored name that no longer exists is simply skipped',
+  __internals.orderProfiles(RAIL_ROWS, ['ghost', 'default']).map(row => row.name).join(',') === 'default,zulu,kilo'
+)
+check(
+  'the store is cleaned on the way in: junk, blanks and duplicates all drop',
+  __internals.normalizeProfileOrder([' zulu ', 'zulu', '', null, 7, 'kilo']).join(',') === 'zulu,kilo',
+  JSON.stringify(__internals.normalizeProfileOrder([' zulu ', 'zulu', '', null, 7, 'kilo']))
+)
+check(
+  'a drag drops BEFORE the disc it lands on the top half of, AFTER on the bottom',
+  (() => {
+    const before = __internals.moveProfileOrder([], RAIL_ROWS, 'kilo', 'zulu', true)
+    const after = __internals.moveProfileOrder([], RAIL_ROWS, 'zulu', 'kilo', false)
+
+    return before.join(',') === 'kilo,zulu,default' && after.join(',') === 'default,kilo,zulu'
+  })(),
+  JSON.stringify({
+    after: __internals.moveProfileOrder([], RAIL_ROWS, 'zulu', 'kilo', false),
+    before: __internals.moveProfileOrder([], RAIL_ROWS, 'kilo', 'zulu', true)
+  })
+)
+check(
+  'a step off either end is a no-op, and an unknown name cannot re-order anything',
+  (() => {
+    const up = __internals.moveProfileOrder([], RAIL_ROWS, 'zulu', 'zulu', true)
+
+    return (
+      __internals.moveProfileOrder([], RAIL_ROWS, 'ghost', 'zulu', true).join(',') === 'zulu,default,kilo' &&
+      up.join(',') === 'zulu,default,kilo'
+    )
+  })()
+)
+check(
+  'a rail disc carries the drag surface, and “All” does not — it is a filter, not a profile',
+  (() => {
+    const rail = markup.slice(markup.indexOf('data-profile-rail'), markup.indexOf('data-profile-rail') + 4000)
+
+    return rail.includes('data-rail-item="zulu"') && !/rail-all[^>]*data-rail-item/.test(rail)
+  })(),
+  'the rail has no draggable disc'
+)
+// A ContextMenu renders its content only while OPEN, so the entries are proved
+// where they are DEFINED (railMenuEntries) rather than by scraping a closed menu.
+check(
+  'right-click on a rail disc offers the profile verbs — new session, edit, newest, re-order',
+  (() => {
+    const entries = __internals.railMenuEntries({ row: { name: 'zulu' } })
+    const labels = entries.map(entry => entry.label).filter(Boolean)
+
+    return (
+      labels.join('|') === 'New session|Edit profile…|Open newest session|Move up|Move down' &&
+      entries.filter(entry => entry.separatorBefore).length === 1
+    )
+  })(),
+  JSON.stringify(__internals.railMenuEntries({ row: { name: 'zulu' } }).map(entry => entry.label))
+)
+check(
+  'the verbs act on the disc they were opened on, one step at a time',
+  (() => {
+    const moved = []
+
+    __internals
+      .railMenuEntries({ onMove: (name, delta) => moved.push(`${name}:${delta}`), row: { name: 'zulu' } })
+      .find(entry => entry.key === 'rail-down')
+      .onSelect()
+
+    return moved.join(',') === 'zulu:1'
+  })()
+)
+check(
+  'the filter button no longer lists profiles — the rail is that door',
+  (() => {
+    const src = readFileSync(new URL('./plugin.js', import.meta.url), 'utf8')
+    const at = src.indexOf('function FilterMenu(')
+    const menu = src.slice(at, src.indexOf('\nfunction ', at + 10))
+
+    return !menu.includes('onProfiles') && !menu.includes('all-profiles') && !menu.includes('`profile:')
+  })(),
+  'a profile list survives inside the filter menu'
 )
 
 const failedNow = results.filter(r => !r.ok)

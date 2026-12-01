@@ -309,6 +309,19 @@ app's RPC surface cannot read).
 
 ---
 
+## 🎛️ The rail
+
+The avatars down the left of **Perso** are the profile filter: **All** on top, then one
+disc per profile, each with its own light. Click a disc to narrow the list to that
+profile; click **All** to widen it again.
+
+**Hold a disc and drag** to change the order the rail draws in (the order is remembered
+for this window). A right-click on a disc opens the profile menu — new session, edit
+profile, open newest session, and **Move up** / **Move down** for the same re-order
+without a drag. The filter button no longer lists profiles: the rail is that door.
+
+---
+
 ## ✅ Multi-select
 
 **A right-click is the door** — there is no selection button to hunt for. Right-click a

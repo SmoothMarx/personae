@@ -481,7 +481,7 @@ const AVATAR_ROW_SIZE = 17
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.5.0'
+const BUILD = '2.6.0'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 14
@@ -750,6 +750,106 @@ function setPersoProfile(next) {
     ctxRef?.storage?.set?.(PROFILE_FILTER_KEY, name)
   } catch {
     // No storage: the filter holds for this window (see loadPrefs).
+  }
+}
+
+/** The order the RAIL draws profiles in. Device-local, like the view and the
+ *  filter: the faces down the left edge are a this-window arrangement.
+ *
+ *  Pedro, 2026-12-01: "in the vertical profile list, allow the user to long-press
+ *  and drag a profile in order to change the sorting order". Long-press (not a
+ *  plain drag) because the disc's own click is a FILTER — a drag must be a
+ *  deliberate hold, or every accidental nudge would re-order the rail.
+ *
+ *  The store names profiles that may no longer exist. `orderProfiles` keeps the
+ *  known ones in the saved order and appends the rest in the order the backend
+ *  gave them, so a renamed or removed profile can never hide a real one. */
+const PROFILE_ORDER_KEY = 'messenger-profile-order-v1'
+const $profileOrder = atom([])
+
+/** Anything that is not an array of non-empty strings is "no opinion". Pure. */
+function normalizeProfileOrder(raw) {
+  if (!Array.isArray(raw)) {
+    return []
+  }
+
+  const out = []
+
+  for (const value of raw) {
+    const name = typeof value === 'string' ? value.trim() : ''
+
+    if (name && !out.includes(name)) {
+      out.push(name)
+    }
+  }
+
+  return out
+}
+
+/** Rows in the saved order; anything the order does not name follows in the
+ *  backend's own order. Pure, and stable for equal input. */
+function orderProfiles(rows, order) {
+  const byName = new Map((rows || []).map(row => [String(row?.name || ''), row]))
+  const out = []
+
+  for (const name of normalizeProfileOrder(order)) {
+    const row = byName.get(name)
+
+    if (row) {
+      out.push(row)
+      byName.delete(name)
+    }
+  }
+
+  for (const row of rows || []) {
+    if (byName.has(String(row?.name || ''))) {
+      out.push(row)
+      byName.delete(String(row?.name || ''))
+    }
+  }
+
+  return out
+}
+
+/** Drop `name` next to `targetName` (before it, or after when `before` is
+ *  false). Returns the full new order, unknown names included, so one write is
+ *  the whole answer. Pure. */
+function moveProfileOrder(order, rows, name, targetName, before = true) {
+  const names = orderProfiles(rows, order).map(row => String(row.name))
+  const from = names.indexOf(String(name))
+
+  // Dropping a disc onto ITSELF is a no-op, not an append: without this the
+  // target index is -1 after the splice and the row lands at the end.
+  if (from < 0 || String(targetName) === String(name)) {
+    return names
+  }
+
+  names.splice(from, 1)
+
+  let to = targetName ? names.indexOf(String(targetName)) : names.length
+
+  if (to < 0) {
+    to = names.length
+  } else if (targetName && !before) {
+    to += 1
+  }
+
+  names.splice(to, 0, String(name))
+
+  return names
+}
+
+/** One writer for the atom and the note to the next launch, so the rail's draw
+ *  and the preference can never disagree. */
+function setProfileOrder(next) {
+  const order = normalizeProfileOrder(next)
+
+  $profileOrder.set(order)
+
+  try {
+    ctxRef?.storage?.set?.(PROFILE_ORDER_KEY, order)
+  } catch {
+    // No storage: the order holds for this window (see loadPrefs).
   }
 }
 
@@ -4005,7 +4105,7 @@ function matchesActivity(row, filter, nowMs) {
  *  kind or activity filter the user set an hour ago), and "my session isn't
  *  there" is exactly what that looks like. The filters resume the moment the
  *  box is empty. */
-function visibleRows(rows, { activity, kind, matchesByProfile, nowMs, profiles, query }) {
+function visibleRows(rows, { activity, kind, matchesByProfile, nowMs, query }) {
   const needle = String(query || '').trim().toLowerCase()
 
   return rows.filter(row => {
@@ -4037,7 +4137,10 @@ function visibleRows(rows, { activity, kind, matchesByProfile, nowMs, profiles, 
       return false
     }
 
-    return !(profiles.length && !profiles.includes(row.name))
+    // The profile axis is GONE: the rail down the left edge narrows the flat
+    // list, and a roster row IS a profile, so a second checklist had nothing to
+    // add but a second place to look (Pedro, 2026-12-01).
+    return true
   })
 }
 
@@ -8371,6 +8474,11 @@ function ProfileChatEmpty({ sessionId }) {
  *  the rail is chrome beside the list, not a second column of it. */
 const RAIL_FACE = 26
 
+/** How long a disc must be HELD before it becomes draggable. Long enough that a
+ *  click-then-nudge never re-orders the rail, short enough that a deliberate
+ *  press feels like a drag rather than a wait. */
+const HOLD_MS = 320
+
 /** The flat list's profile rail: one disc per profile, "All" on top.
  *
  *  A FILTER, not decoration: pressing a disc narrows the list below it to that
@@ -8389,19 +8497,129 @@ const RAIL_FACE = 26
  *
  *  Every profile gets a disc even though the pane is 280px wide: twenty-six
  *  pixels of face and one gap is less than the roster spends on a caret. */
-function ProfileRail({ dots, onPick, profiles, selected, t }) {
+/** The rail disc's verbs, defined ONCE so the menu can be asserted without
+ *  opening it (a ContextMenu renders its content only while open). Mirrors the
+ *  roster row's menu, minus the verbs that name a session. */
+function railMenuEntries({ onEditProfile, onMove, onNewest, onNewSession, row }) {
+  return [
+    { icon: 'add', key: 'rail-new-session', label: 'New session', onSelect: () => onNewSession?.(row.name) },
+    { icon: 'edit', key: 'rail-edit-profile', label: 'Edit profile\u2026', onSelect: () => onEditProfile?.(row) },
+    { icon: 'history', key: 'rail-open-newest', label: 'Open newest session', onSelect: () => onNewest?.(row) },
+    { key: 'rail-sep', separatorBefore: true },
+    { icon: 'arrow-up', key: 'rail-up', label: 'Move up', onSelect: () => onMove?.(row.name, -1) },
+    { icon: 'arrow-down', key: 'rail-down', label: 'Move down', onSelect: () => onMove?.(row.name, 1) }
+  ]
+}
+
+function ProfileRail({
+  dots,
+  onEditProfile,
+  onMove,
+  onNewest,
+  onNewSession,
+  onPick,
+  onReorder,
+  profiles,
+  selected,
+  t
+}) {
   const isOn = name => (name ? name === selected : !selected)
-  const disc = (key, node, rollup, title) =>
-    jsx(
+  // The long-press gate. A disc's CLICK filters; only a deliberate hold (HOLD_MS)
+  // arms a re-order, so an accidental nudge can never rearrange the rail.
+  const [held, setHeld] = useState('')
+  const [over, setOver] = useState(null)
+  const holdRef = useRef(null)
+
+  const clearHold = () => {
+    if (holdRef.current) {
+      clearTimeout(holdRef.current)
+      holdRef.current = null
+    }
+  }
+
+  const endDrag = () => {
+    clearHold()
+    setHeld('')
+    setOver(null)
+  }
+
+  const disc = (key, node, rollup, title, row) => {
+    const menu = row
+      ? jsx(ContextMenuContent, {
+          children: railMenuEntries({ onEditProfile, onMove, onNewest, onNewSession, row }).map(entry =>
+            entry.separatorBefore
+              ? jsx(ContextMenuSeparator, {}, entry.key)
+              : jsx(ContextMenuItem, { onSelect: entry.onSelect, children: menuGlyph(entry.icon, entry.label) }, entry.key)
+          )
+        })
+      : null
+
+    const button = jsx(
       'button',
       {
         'aria-label': title,
         'aria-pressed': isOn(key) ? 'true' : 'false',
+        // The long-press surface: only a REAL profile disc can be dragged (`row`),
+        // so "All" stays the fixed head of the rail.
+        ...(row
+          ? {
+              'data-rail-drag': held === row.name ? 'true' : 'false',
+              'data-rail-item': row.name,
+              onPointerDown: event => {
+                if (event.pointerType === 'mouse' && event.button !== 0) {
+                  return
+                }
+
+                clearHold()
+                // Capture on the HOLD, not on the press: until the gesture is a
+                // drag, the disc must still be able to lose the pointer (a click
+                // that wanders off is a cancelled click, not a drag).
+                holdRef.current = setTimeout(() => {
+                  setHeld(row.name)
+                  event.currentTarget?.setPointerCapture?.(event.pointerId)
+                }, HOLD_MS)
+              },
+              onPointerLeave: clearHold,
+              onPointerMove: event => {
+                if (!held) {
+                  return
+                }
+
+                const under = document.elementFromPoint?.(event.clientX, event.clientY)
+                const hitItem = under?.closest?.('[data-rail-item]')
+
+                if (!hitItem) {
+                  return
+                }
+
+                const name = hitItem.getAttribute('data-rail-item')
+
+                if (!name || name === held) {
+                  return
+                }
+
+                const box = hitItem.getBoundingClientRect()
+
+                setOver({ before: event.clientY < box.top + box.height / 2, name })
+              },
+              onPointerUp: () => {
+                if (held && over) {
+                  onReorder?.(held, over.name, over.before)
+                }
+
+                endDrag()
+              },
+              onPointerCancel: endDrag
+            }
+          : {}),
         'data-profile-filter': key || 'all',
         'data-profile-filter-active': isOn(key) ? 'true' : 'false',
         className: cn(
           'flex shrink-0 flex-col items-center rounded-md px-0.5 py-0.5',
-          isOn(key) ? 'ring-2 ring-(--ui-accent)' : 'hover:bg-(--chrome-action-hover)'
+          isOn(key) ? 'ring-2 ring-(--ui-accent)' : 'hover:bg-(--chrome-action-hover)',
+          held === row?.name && 'opacity-60',
+          // The landing stripe: the same before/after grammar the rows use.
+          over?.name === row?.name && 'bg-(--chrome-action-hover)'
         ),
         // The ring is a UTILITY, not an inline shadow: the pane's session rows
         // prove "no inline `box-shadow` anywhere" (tests/run.mjs, the focus
@@ -8439,6 +8657,14 @@ function ProfileRail({ dots, onPick, profiles, selected, t }) {
       `rail-${key || 'all'}`
     )
 
+    // A RIGHT-CLICK menu on the rail, mirroring the roster row's: Pedro,
+    // 2026-12-01: "give right-click menu to the vertical profile list items".
+    // "All" is a filter, not a thing, so it keeps none.
+    return menu
+      ? jsx(ContextMenu, { children: [jsx(ContextMenuTrigger, { asChild: true, children: button }, 'trigger'), menu] }, `rail-menu-${key}`)
+      : button
+  }
+
   return jsx(
     'div',
     {
@@ -8474,7 +8700,8 @@ function ProfileRail({ dots, onPick, profiles, selected, t }) {
             row.name,
             jsx(Avatar, { row, size: RAIL_FACE }, 'avatar'),
             rollup,
-            railTitle(row.label || row.name, rollup, t)
+            railTitle(row.label || row.name, rollup, t),
+            row
           )
         })
       ]
@@ -10300,8 +10527,8 @@ function Toolbar({ onBell, onFiles, onJobs, onNewGroup, onScreen, onSettings, on
   })
 }
 
-function FilterMenu({ activity, kind, onActivity, onKind, onProfiles, profiles, rows, t }) {
-  const count = (kind === 'all' ? 0 : 1) + (activity === 'all' ? 0 : 1) + (profiles.length ? 1 : 0)
+function FilterMenu({ activity, kind, onActivity, onKind, rows, t }) {
+  const count = (kind === 'all' ? 0 : 1) + (activity === 'all' ? 0 : 1)
 
   return jsxs(DropdownMenu, {
     children: [
@@ -10360,38 +10587,10 @@ function FilterMenu({ activity, kind, onActivity, onKind, onProfiles, profiles, 
               `activity:${value}`
             )
           ),
-          jsx(DropdownMenuSeparator, {}, 'sep-activity'),
-          jsxs(
-            DropdownMenuItem,
-            {
-              onSelect: () => onProfiles([]),
-              children: [
-                jsx(Codicon, { className: 'mr-1.5', name: 'globe' }),
-                jsx('span', { className: 'min-w-0 flex-1', children: t('allProfiles') }),
-                profiles.length ? null : jsx(Codicon, { name: 'check' })
-              ]
-            },
-            'all-profiles'
-          ),
-          // The profile axis — narrow the pane, and the session sweep with it.
-          ...rows.map(row =>
-            jsxs(
-              DropdownMenuItem,
-              {
-                onSelect: () =>
-                  onProfiles(
-                    profiles.includes(row.name)
-                      ? profiles.filter(name => name !== row.name)
-                      : [...profiles, row.name]
-                  ),
-                children: [
-                  jsx('span', { className: 'min-w-0 flex-1 truncate', children: row.label }),
-                  profiles.includes(row.name) ? jsx(Codicon, { name: 'check' }) : null
-                ]
-              },
-              `profile:${row.name}`
-            )
-          )
+          // No profile axis here any more: the rail down the left edge IS the
+          // profile filter (Pedro, 2026-12-01: "remove the profile list from the
+          // filter button"). Two doors to one narrowing is one too many — and a
+          // checklist cannot show the rollups the discs do.
         ]
       })
     ]
@@ -13361,7 +13560,6 @@ function MessengerPane() {
   const setArchiveCut = next => $archiveCut.set(next)
   const [kind, setKind] = useState('all')
   const [activity, setActivity] = useState('all')
-  const [profiles, setProfiles] = useState([])
   const [editing, setEditing] = useState(null)
   // The roster's inline "new section" field. Its only reader is the roster body;
   // the flat list has no sections of its own to create.
@@ -13446,6 +13644,7 @@ function MessengerPane() {
   // Function scope, not the list's branch: the toolbar above reports this
   // slice's session count in both bodies, and a value declared inside the
   // branch is one ReferenceError away from a pane that draws nothing.
+  const profileOrder = useValue($profileOrder)
   const railProfile = rows.some(row => row.name === persoProfile) ? persoProfile : ''
   // The rail narrows whichever map feeds the list — the hits while a search is
   // live, the recent page otherwise — so a needle and a profile compound
@@ -13495,7 +13694,7 @@ function MessengerPane() {
     setEditingSession(null)
   }
   const nowMs = Date.now()
-  const shown = visibleRows(rows, { activity, kind, matchesByProfile: hits, nowMs, profiles, query })
+  const shown = visibleRows(rows, { activity, kind, matchesByProfile: hits, nowMs, query })
   const blocks = groupRows(shown, model)
   // A search that found NOTHING anywhere is its own answer, and a silent one is
   // what makes a working search look broken: the pane says so instead of
@@ -13801,7 +14000,7 @@ function MessengerPane() {
       )
     }
   }
-  const filters = { activity, kind, profiles }
+  const filters = { activity, kind }
   // ONE element, rendered wherever it belongs: under the row it was opened on.
   // Both screens that offer the verb take this as a prop and place it (see
   // isCutAnchor), so the bar cannot drift back to the top of the list — and a
@@ -13872,7 +14071,7 @@ function MessengerPane() {
   // The roster's own composition (filter → group into sections). The flat list
   // below ignores both: it sorts everything itself.
   const shownRows = isRoster
-    ? visibleRows(rows, { activity, kind, matchesByProfile: hits, nowMs, profiles, query })
+    ? visibleRows(rows, { activity, kind, matchesByProfile: hits, nowMs, query })
     : rows
   const rosterBlocks = isRoster ? groupRows(shownRows, model) : []
 
@@ -14232,8 +14431,24 @@ function MessengerPane() {
       children: [
         jsx(ProfileRail, {
           dots: profileDots,
+          onEditProfile: setEditingProfileRow,
+          // The rail's own order: the store first, then everything the store has
+          // never seen, in the backend's order (orderProfiles). The menu verbs step
+          // one disc; the drag drops a disc onto another.
+          onMove: (name, delta) => {
+            const names = orderProfiles(rows, profileOrder).map(row => row.name)
+            const from = names.indexOf(name)
+
+            if (from >= 0 && names[from + delta]) {
+              setProfileOrder(moveProfileOrder(profileOrder, rows, name, names[from + delta], delta < 0))
+            }
+          },
+          onNewest: row => openProfileSessions(row, byProfile[row.name] || []),
+          onNewSession: name => newSession(name),
           onPick: setPersoProfile,
-          profiles: rows,
+          onReorder: (name, targetName, before) =>
+            setProfileOrder(moveProfileOrder(profileOrder, rows, name, targetName, before)),
+          profiles: orderProfiles(rows, profileOrder),
           selected: railProfile,
           t
         }, 'profile-rail'),
@@ -14425,7 +14640,7 @@ function MessengerPane() {
             placeholder: t('searchPlaceholder'),
             value: queryInput
           }),
-          jsx(FilterMenu, { ...filters, onActivity: setActivity, onKind: setKind, onProfiles: setProfiles, rows, t })
+          jsx(FilterMenu, { ...filters, onActivity: setActivity, onKind: setKind, rows, t })
         ]
       }),
       searching && deep.isFetching
@@ -14838,7 +15053,13 @@ export const __internals = {
   $listView,
   // ── the pane's view switch (Personae ⇄ Perso) ──
   $paneView,
+  $profileOrder,
   $settingsOpen,
+  normalizeProfileOrder,
+  railMenuEntries,
+  orderProfiles,
+  moveProfileOrder,
+  setProfileOrder,
   DEFAULT_VIEW,
   VIEW_KEY,
   VIEW_MODES,
