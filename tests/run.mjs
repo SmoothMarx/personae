@@ -1235,9 +1235,16 @@ check(
   markup.includes('grid min-w-0 grid-cols-1 gap-1.5 px-1.5') &&
     !markup.includes('class="grid min-w-0"')
 )
+// SUPERSEDED IN PLACE (2.10.0): the Perso pane no longer scrolls as a WHOLE —
+// the rail and the list each own a scroll region, which is the only way the rail
+// can move without the list (Pedro, 2026-12-01: "rail scrolling is not separate
+// yet"). It still clips x on both regions.
 check(
-  'the pane clips x: no band can scroll the caret or the grip out of view',
-  markup.includes('flex h-full min-h-0 flex-col overflow-y-auto overflow-x-hidden text-sm')
+  'the pane clips x, and its two columns scroll separately',
+  markup.includes('flex h-full min-h-0 flex-col overflow-x-hidden text-sm') &&
+    markup.includes('overflow-hidden') &&
+    /data-profile-rail[^>]*class="[^"]*overflow-y-auto/.test(markup) &&
+    markup.includes('grid min-h-0 min-w-0 flex-1 grid-cols-1 content-start overflow-y-auto overflow-x-hidden')
 )
 {
   const bands = [
@@ -6168,8 +6175,19 @@ check(
   GROUP_VERBS.every(label => headerMenu.includes(`>${label}<`)) && headerMenu.includes('data-group-color')
 )
 check(
-  '…and neither menu offers a destructive verb — a box is not ours to delete',
-  !kebab.includes('data-variant="destructive"') && !headerMenu.includes('data-variant="destructive"')
+  '…and only a PLUGIN-owned box offers Delete — a project box is not ours to delete',
+  (() => {
+    const src = readFileSync(new URL('./plugin.js', import.meta.url), 'utf8')
+
+    return (
+      // The verb exists…
+      src.includes("label: 'Delete group'") &&
+      // …behind a mark only a plugin-made id carries…
+      src.includes("owned: String(block.id || '').startsWith('sg-')") &&
+      // …and the entries list only grows when that mark is set.
+      /\.\.\.\(owned[\s\S]{0,200}?label: 'Delete group'/.test(src)
+    )
+  })()
 )
 check(
   'both menus offer the child verb — "New child session" on an Apropos group',
@@ -10315,13 +10333,25 @@ check(
   })(),
   'the drag still fires the disc click'
 )
+// SUPERSEDED IN PLACE (2.10.0): the gesture is a PLAIN press-and-drag now (Pedro:
+// "use plain press and drag, no need for a long press"), and it listens on the
+// WINDOW — the old handler listened on the disc, so it died the first pixel the
+// pointer left the circle.
 check(
-  'the drag reads the gesture through REFS, not a render behind',
+  'the rail drag arms on movement, listens on the window, and survives the disc',
   (() => {
     const src = readFileSync(new URL('./plugin.js', import.meta.url), 'utf8')
+    const rail = src.slice(src.indexOf('function ProfileRail('), src.indexOf('\nfunction ', src.indexOf('function ProfileRail(') + 10))
 
-    return src.includes("const heldRef = useRef('')") && src.includes('const overRef = useRef(null)') && src.includes('onPointerUp: () => {\n                const name = heldRef.current')
-  })()
+    return (
+      /window\.addEventListener\('pointermove', move\)/.test(rail) &&
+      /window\.addEventListener\('pointerup', up\)/.test(rail) &&
+      /Math\.abs\(ev\.clientX - startX\) < DRAG_ARM_PX/.test(rail) &&
+      !rail.includes('HOLD_MS') &&
+      !/onPointerMove: event => \{\s*if \(!held\)/.test(rail)
+    )
+  })(),
+  'the rail still waits for a hold, or still listens on the disc'
 )
 check(
   'the + offers a SESSION group too, and it is made in this pane',
@@ -10377,6 +10407,91 @@ check(
       order: ['__no_project__', 'g-empty']
     }
   }, 'default', [], 10).map(b => b.id))
+)
+
+// ── 2.10.0: what the drag DECIDES, and what the picker GROUPS ───────────────
+
+{
+  const el = (attrs, box) => ({
+    closest: selector => (attrs[selector] ? { getAttribute: key => attrs[selector][key], getBoundingClientRect: () => box } : null)
+  })
+  const disc = (name, top) => el({ '[data-rail-item]': { 'data-rail-item': name } }, { height: 40, top })
+
+  check(
+    'a drag over another disc means "put me before/after it" — by the top half',
+    JSON.stringify(__internals.railDragTarget({ clientY: 110, name: 'a', under: disc('b', 100) })) ===
+      '{"before":true,"name":"b"}'
+  )
+  check(
+    '…and "after" when the pointer is past its middle',
+    JSON.stringify(__internals.railDragTarget({ clientY: 135, name: 'a', under: disc('b', 100) })) ===
+      '{"before":false,"name":"b"}'
+  )
+  check('a drag over the held disc itself means nothing', __internals.railDragTarget({ clientY: 110, name: 'a', under: disc('a', 100) }) === null)
+  check(
+    'a drag over a GROUP HEAD means "file me into it" — a different verb, not a re-order',
+    JSON.stringify(
+      __internals.railDragTarget({
+        clientY: 0,
+        name: 'a',
+        under: el({ '[data-rail-group]': { 'data-rail-group': 'sec-1' } }, { height: 0, top: 0 })
+      })
+    ) === '{"groupId":"sec-1"}'
+  )
+  check('a drag over empty space means nothing', __internals.railDragTarget({ clientY: 0, name: 'a', under: null }) === null)
+}
+
+check(
+  'the picker groups its profiles by BOT GROUP, then the unfiled ones',
+  (() => {
+    const rows = [{ name: 'default' }, { name: 'zulu' }, { name: 'loose' }]
+    const groups = __internals.pickerGroups({
+      filed: { default: 'sec-2', zulu: 'sec-1' },
+      rows,
+      sections: [{ id: 'sec-1', name: 'First' }, { id: 'sec-2', name: 'Second' }, { id: 'sec-3', name: 'Empty' }],
+      t: key => ({ ungrouped: 'Ungrouped' })[key]
+    })
+
+    return (
+      groups.map(group => `${group.name}:${group.rows.map(row => row.name).join('+')}`).join('|') ===
+      'First:zulu|Second:default|Ungrouped:loose'
+    )
+  })(),
+  JSON.stringify(
+    __internals.pickerGroups({
+      filed: { default: 'sec-2', zulu: 'sec-1' },
+      rows: [{ name: 'default' }, { name: 'zulu' }, { name: 'loose' }],
+      sections: [{ id: 'sec-1', name: 'First' }, { id: 'sec-2', name: 'Second' }, { id: 'sec-3', name: 'Empty' }],
+      t: key => ({ ungrouped: 'Ungrouped' })[key]
+    })
+  )
+)
+check(
+  '…and a profile filed under a group that no longer exists is still reachable',
+  (() => {
+    const groups = __internals.pickerGroups({
+      filed: { ghost: 'gone' },
+      rows: [{ name: 'ghost' }],
+      sections: [],
+      t: key => (key === 'ungrouped' ? 'Ungrouped' : key)
+    })
+
+    return groups.length === 1 && groups[0].rows[0].name === 'ghost'
+  })()
+)
+
+check(
+  'only a box the plugin OWNS can be deleted — and its menu says so',
+  (() => {
+    const base = { apropos: false, canApropos: true, groupCount: 2, index: 0, onApropos: () => {}, onDelete: () => {}, onMove: () => {} }
+    const owned = __internals.sessionGroupMenuEntries({ ...base, owned: true })
+    const project = __internals.sessionGroupMenuEntries({ ...base, owned: false })
+
+    return (
+      owned.some(entry => entry.key === 'delete' && entry.variant === 'destructive') &&
+      !project.some(entry => entry.key === 'delete')
+    )
+  })()
 )
 
 const failedNow = results.filter(r => !r.ok)
