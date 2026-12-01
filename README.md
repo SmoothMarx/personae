@@ -320,6 +320,11 @@ for this window). A right-click on a disc opens the profile menu — new session
 profile, open newest session, and **Move up** / **Move down** for the same re-order
 without a drag. The filter button no longer lists profiles: the rail is that door.
 
+**Groups fold like Discord.** A profile group appears in the rail as a folder head with
+its member count; click the head to fold it open or shut, and its profiles appear under
+it. Dropping a held disc **on a group head files that profile into the group** — the same
+groups the roster's boxes draw, so a fold is the same fold in both views.
+
 ---
 
 ## ✅ Multi-select

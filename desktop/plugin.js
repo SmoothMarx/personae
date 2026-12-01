@@ -481,7 +481,7 @@ const AVATAR_ROW_SIZE = 17
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.6.0'
+const BUILD = '2.7.0'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 14
@@ -8497,6 +8497,56 @@ const HOLD_MS = 320
  *
  *  Every profile gets a disc even though the pane is 280px wide: twenty-six
  *  pixels of face and one gap is less than the roster spends on a caret. */
+/**
+ * THE RAIL AS A DISCORD LIST (Pedro, 2026-12-01: "just like discord, allow the
+ * profiles to be grouped and collapsed, and once the group is clicked, they
+ * expand to show the profile list of that group").
+ *
+ * Groups come first, in the SECTIONS' own order (the same store the roster's
+ * group boxes read, so a group made in one view is the same group in the other),
+ * each followed by its members when it is open — and ONLY when it is open, which
+ * is the whole point of collapsing. Every unfiled profile follows, in the rail's
+ * saved order.
+ *
+ * `filed` is `{profile: sectionId}`, already resolved by the caller from the row
+ * document first and the local map second (see groupRows for why). Pure.
+ */
+function railBlocks({ collapsed, filed, order, rows, sections }) {
+  const ordered = orderProfiles(rows, order)
+  const lists = new Map((sections || []).map(section => [String(section.id), []]))
+
+  for (const row of ordered) {
+    const sectionId = String(filed?.[row.name] || '')
+
+    if (lists.has(sectionId)) {
+      lists.get(sectionId).push(row)
+    }
+  }
+
+  const blocks = []
+
+  for (const section of sections || []) {
+    const id = String(section.id)
+
+    blocks.push({
+      collapsed: (collapsed || []).includes(id),
+      count: (lists.get(id) || []).length,
+      id,
+      kind: 'group',
+      name: String(section.name || ''),
+      rows: lists.get(id) || []
+    })
+  }
+
+  for (const row of ordered) {
+    if (!lists.has(String(filed?.[row.name] || ''))) {
+      blocks.push({ kind: 'profile', row })
+    }
+  }
+
+  return blocks
+}
+
 /** The rail disc's verbs, defined ONCE so the menu can be asserted without
  *  opening it (a ContextMenu renders its content only while open). Mirrors the
  *  roster row's menu, minus the verbs that name a session. */
@@ -8512,8 +8562,11 @@ function railMenuEntries({ onEditProfile, onMove, onNewest, onNewSession, row })
 }
 
 function ProfileRail({
+  blocks,
   dots,
   onEditProfile,
+  onFileInto,
+  onToggleGroup,
   onMove,
   onNewest,
   onNewSession,
@@ -8586,6 +8639,22 @@ function ProfileRail({
                 }
 
                 const under = document.elementFromPoint?.(event.clientX, event.clientY)
+                // A GROUP HEADER is a drop target of its own: dropping a disc on it
+                // FILES the profile into that group (the Discord gesture), while a
+                // drop on another disc re-orders. Two verbs, two targets, one
+                // long-press.
+                const hitGroup = under?.closest?.('[data-rail-group]')
+
+                if (hitGroup) {
+                  const groupId = hitGroup.getAttribute('data-rail-group')
+
+                  if (groupId) {
+                    setOver({ groupId })
+                  }
+
+                  return
+                }
+
                 const hitItem = under?.closest?.('[data-rail-item]')
 
                 if (!hitItem) {
@@ -8603,7 +8672,9 @@ function ProfileRail({
                 setOver({ before: event.clientY < box.top + box.height / 2, name })
               },
               onPointerUp: () => {
-                if (held && over) {
+                if (held && over?.groupId) {
+                  onFileInto?.(held, over.groupId)
+                } else if (held && over) {
                   onReorder?.(held, over.name, over.before)
                 }
 
@@ -8693,16 +8764,86 @@ function ProfileRail({
           railAllDot(dots),
           railTitle(t('allProfiles'), railAllDot(dots), t)
         ),
-        ...(profiles || []).map(row => {
-          const rollup = dots?.[row.name] || null
+        ...(blocks || []).flatMap(block => {
+          if (block.kind === 'profile') {
+            const { row } = block
+            const rollup = dots?.[row.name] || null
 
-          return disc(
-            row.name,
-            jsx(Avatar, { row, size: RAIL_FACE }, 'avatar'),
-            rollup,
-            railTitle(row.label || row.name, rollup, t),
-            row
-          )
+            return [
+              disc(
+                row.name,
+                jsx(Avatar, { row, size: RAIL_FACE }, 'avatar'),
+                rollup,
+                railTitle(row.label || row.name, rollup, t),
+                row
+              )
+            ]
+          }
+
+          return [
+            // A GROUP HEAD: click folds it, and only the head does — a disc's click
+            // stays the FILTER (that division is the whole design). Dropping a
+            // profiledisc on it files the profile in.
+            jsx(
+              'button',
+              {
+                'aria-expanded': block.collapsed ? 'false' : 'true',
+                'aria-label': `${block.name} (${block.count})`,
+                'data-rail-group': block.id,
+                'data-rail-group-collapsed': block.collapsed ? 'true' : 'false',
+                className: cn(
+                  'relative flex shrink-0 flex-col items-center rounded-md px-0.5 py-0.5',
+                  'hover:bg-(--chrome-action-hover)',
+                  over?.groupId === block.id && 'ring-2 ring-(--ui-accent)'
+                ),
+                onClick: () => onToggleGroup?.(block.id),
+                title: `${block.name} — ${block.count}`,
+                type: 'button',
+                children: [
+                  jsx(
+                    'span',
+                    {
+                      'aria-hidden': 'true',
+                      className: 'flex items-center justify-center text-(--ui-text-secondary)',
+                      style: {
+                        borderRadius: AVATAR_RADIUS,
+                        background: 'var(--chrome-action-hover)',
+                        height: RAIL_FACE,
+                        width: RAIL_FACE
+                      },
+                      children: jsx(Codicon, { name: block.collapsed ? 'folder' : 'folder-opened' }, 'glyph')
+                    },
+                    'face'
+                  ),
+                  jsx(
+                    'span',
+                    {
+                      'aria-hidden': 'true',
+                      className: 'flex h-1.5 items-center justify-center text-[0.5625rem] leading-none text-(--ui-text-quaternary)',
+                      children: block.count ? String(block.count) : ''
+                    },
+                    'light'
+                  )
+                ]
+              },
+              `rail-group-${block.id}`
+            ),
+            // The members, drawn ONLY while the group is open — collapsing is
+            // exactly "they expand to show the profile list of that group".
+            ...(block.collapsed
+              ? []
+              : block.rows.map(row => {
+                  const rollup = dots?.[row.name] || null
+
+                  return disc(
+                    row.name,
+                    jsx(Avatar, { row, size: RAIL_FACE }, 'avatar'),
+                    rollup,
+                    railTitle(row.label || row.name, rollup, t),
+                    row
+                  )
+                }))
+          ]
         })
       ]
     },
@@ -14430,8 +14571,30 @@ function MessengerPane() {
       className: 'flex min-w-0 items-stretch',
       children: [
         jsx(ProfileRail, {
+          // The Discord layout: groups in the SECTIONS' order, members under an
+          // open group, unfiled profiles after — the same section store the
+          // roster's group boxes fold with, so a fold lands in BOTH views
+          // (Pedro, 2026-12-01: "these options should apply to both views").
+          blocks: railBlocks({
+            collapsed: model.collapsed || [],
+            filed: Object.fromEntries(
+              rows
+                .map(row => {
+                  const fromBots = row?.botsMeta && row.botsMeta.sectionId ? String(row.botsMeta.sectionId) : ''
+                  const id = fromBots || String((model.members || {})[row.name] || '')
+
+                  return id ? [row.name, id] : null
+                })
+                .filter(Boolean)
+            ),
+            order: profileOrder,
+            rows,
+            sections: model.sections || []
+          }),
           dots: profileDots,
           onEditProfile: setEditingProfileRow,
+          onFileInto: (name, sectionId) => moveToSection([name], sectionId),
+          onToggleGroup: id => toggleCollapsed(id),
           // The rail's own order: the store first, then everything the store has
           // never seen, in the backend's order (orderProfiles). The menu verbs step
           // one disc; the drag drops a disc onto another.
@@ -15013,6 +15176,9 @@ export default {
  *  API: the app reads `default` and nothing else. */
 export const __internals = {
   // ── Perso: the flat list's decision layer ──
+  $sections,
+  toggleCollapsed,
+  moveToSection,
   ArchivedSection,
   FLAT_FETCH,
   FLAT_PAGE,
@@ -15056,6 +15222,7 @@ export const __internals = {
   $profileOrder,
   $settingsOpen,
   normalizeProfileOrder,
+  railBlocks,
   railMenuEntries,
   orderProfiles,
   moveProfileOrder,
