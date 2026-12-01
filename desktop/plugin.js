@@ -481,7 +481,7 @@ const AVATAR_ROW_SIZE = 17
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.12.3'
+const BUILD = '2.12.4'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 14
@@ -514,7 +514,7 @@ function isBotChatSession(session) {
  * surface"). So the probe names the title. Cached per profile — a 5s poll must not
  * re-read thirty stores for a row that changes when a bot is talked to.
  */
-const RAIL_MAKE_WAY = 10
+const RAIL_MAKE_WAY = 18
 const BOT_CHAT_TTL_MS = 60000
 const botChatCache = new Map()
 
@@ -3843,7 +3843,15 @@ function rosterRollups(lists, live) {
 
     const state = counts['needs-input'] ? 'needs-input' : counts.unread ? 'unread' : 'idle'
 
-    rollups[profile] = { count: counts['needs-input'] + counts.unread, counts, state }
+    // A pulse is how a merely-running session shows itself WITHOUT a colour: the
+    // profile dot stays neutral (no blue, per the 2026-10-11 directive) but it
+    // breathes while a turn is in flight (Pedro, 2026-12-01: "do it with the pulse").
+    rollups[profile] = {
+      count: counts['needs-input'] + counts.unread,
+      counts,
+      pulse: counts.working > 0,
+      state
+    }
   }
 
   return rollups
@@ -8874,7 +8882,8 @@ function ProfileRail({
                     'data-rail-dot': (rollup ? rollup.state : 'idle'),
                     className: cn(
                       'absolute -top-0.5 -right-0.5 size-2 rounded-full ring-2 ring-(--ui-bg-primary)',
-                      ROLLUP_DOT[rollup ? rollup.state : 'idle']
+                      ROLLUP_DOT[rollup ? rollup.state : 'idle'],
+                      rollup?.pulse && rollup.state === 'idle' && 'animate-pulse'
                     )
                   },
                   'light'
@@ -8966,15 +8975,15 @@ function ProfileRail({
                 'div',
                 {
                   'aria-hidden': makeWay ? 'true' : undefined,
+                  // The gap IS the marker (Pedro, 2026-12-01: "open up the gap more,
+                  // and remove the marker line"). The transition is on the margin, so
+                  // every disc below SLIDES into place instead of snapping: one
+                  // animated value moves the whole column.
                   className: 'relative w-full shrink-0',
-                  style: makeWay ? { marginTop: RAIL_MAKE_WAY } : undefined,
+                  // Inline, not a Tailwind utility: an arbitrary property class is not
+                  // compiled by the app's stylesheet, so it would animate nothing.
+                  style: { marginTop: makeWay ? RAIL_MAKE_WAY : 0, transition: 'margin-top 150ms ease-out' },
                   children: [
-                    makeWay
-                      ? jsx('span', {
-                          'data-rail-gap': '',
-                          className: 'pointer-events-none absolute -top-1 left-1 h-0.5 w-4 rounded-full bg-(--ui-accent)'
-                        }, 'bar')
-                      : null,
                     disc(
                       row.name,
                       jsx(Avatar, { row, size: RAIL_FACE }, 'avatar'),
@@ -9802,7 +9811,12 @@ function ProfileRow({
                                 ? jsx('span', {
                                     'aria-label': dotLabel,
                                     'data-profile-dot': rollup.state,
-                                    className: ROLLUP_DOT[rollup.state],
+                                    className: cn(
+                                      ROLLUP_DOT[rollup.state],
+                                      // Same breathing as the rail: a running session is
+                                      // visible as MOTION, never as a colour on a profile.
+                                      rollup.pulse && rollup.state === 'idle' && 'animate-pulse'
+                                    ),
                                     role: 'status',
                                     title: dotTitle
                                   })
