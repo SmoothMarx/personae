@@ -481,7 +481,7 @@ const AVATAR_ROW_SIZE = 17
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.4.0'
+const BUILD = '2.4.1'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 14
@@ -712,6 +712,111 @@ function setPaneView(next) {
   }
 }
 
+/** WHICH PROFILE the flat list is narrowed to: `''` (every profile — the
+ *  default) or one profile's name.
+ *
+ *  The desktop's own sidebar filters its session list by the profile avatars
+ *  down its left edge, with an "All" disc above them (the user, 2026-12-01: "it's
+ *  essentially a filter to only display the session from that profile, thus
+ *  the 'all' on top"). Perso is the one body in this pane that draws EVERY
+ *  profile's sessions, so it is the one body that needs the filter — the roster
+ *  already separates profiles with a row each.
+ *
+ *  DEVICE-LOCAL, like the pane view and for the same reason: which profile
+ *  THIS window is looking at says nothing about the phone or another machine.
+ */
+const PROFILE_FILTER_KEY = 'messenger-perso-profile-v1'
+const $persoProfile = atom('')
+
+/** Anything that is not a non-empty string means "every profile": a hand-edited
+ *  store must never narrow the list to a profile that cannot be named. Pure. */
+function normalizePersoProfile(raw) {
+  return typeof raw === 'string' ? raw.trim() : ''
+}
+
+/** Narrow and remember. One function for both, so the disc that draws the
+ *  selection and the preference the next launch reads can never disagree. */
+function setPersoProfile(next) {
+  const name = normalizePersoProfile(next)
+
+  $persoProfile.set(name)
+
+  try {
+    ctxRef?.storage?.set?.(PROFILE_FILTER_KEY, name)
+  } catch {
+    // No storage: the filter holds for this window (see loadPrefs).
+  }
+}
+
+/** `{profile: sessions}` narrowed to one profile. An empty name is the WHOLE
+ *  map, returned as given — "All" is not a copy, so the unfiltered list pays
+ *  nothing for the filter existing. A name the map does not carry yields `{}`,
+ *  which is the honest answer: this profile has no sessions in the page. Pure. */
+function restrictByProfile(byProfile, name) {
+  const key = normalizePersoProfile(name)
+
+  if (!key) {
+    return byProfile || {}
+  }
+
+  const list = byProfile?.[key]
+  const out = {}
+
+  if (Array.isArray(list) && list.length) {
+    out[key] = list
+  }
+
+  return out
+}
+
+/** The light the "All" disc paints: the strongest state across every profile.
+ *  Priority is `dotStateFor`'s — amber outranks emerald, and a merely running
+ *  profile never lights the collective dot (the same rule the roster's
+ *  aggregate follows). Counts are summed so the tooltip can say how much is
+ *  waiting anywhere. Pure. */
+function railAllDot(dots) {
+  const counts = { 'needs-input': 0, unread: 0, working: 0 }
+
+  for (const rollup of Object.values(dots || {})) {
+    if (!rollup || !rollup.counts) {
+      continue
+    }
+
+    counts['needs-input'] += Number(rollup.counts['needs-input']) || 0
+    counts.unread += Number(rollup.counts.unread) || 0
+    counts.working += Number(rollup.counts.working) || 0
+  }
+
+  const state = counts['needs-input'] ? 'needs-input' : counts.unread ? 'unread' : 'idle'
+
+  return { state, count: counts['needs-input'] + counts.unread, counts }
+}
+
+/** A disc's tooltip: the profile's name, then what its light means — and the
+ *  breakdown only when the light cannot say it alone (the roster row's rule).
+ *  Two texts for one control must never be told apart by the reader either, so
+ *  this is also the `aria-label`. Pure. */
+function railTitle(label, rollup, t) {
+  const base = String(label || '')
+
+  if (!rollup) {
+    return base
+  }
+
+  const light = t(DOT_TITLE_KEY[rollup.state] || 'dotIdle')
+
+  if (!rollup.count || rollup.count < 2) {
+    return `${base} — ${light}`
+  }
+
+  return `${base} — ${light} — ${t(
+    'dotSummary',
+    rollup.counts['needs-input'],
+    rollup.counts.working,
+    rollup.counts.unread
+  )}`
+}
+
 /** What the search BOX shows, keystroke by keystroke. Split from the needle the
  *  sweep uses (below) so the input never lags: writing the box and scheduling
  *  the work are two different jobs, and this pane renders them separately.
@@ -813,6 +918,11 @@ function loadPrefs() {
     // nothing about the phone or another machine (the shared document carries
     // state both surfaces can author — see the shared-state keys note).
     $paneView.set(normalizeView(store?.get?.(VIEW_KEY, DEFAULT_VIEW)))
+    // The rail's filter, device-local for the same reason: which profile THIS
+    // window is reading says nothing about the phone. A stored name that no
+    // longer exists is kept as-is and resolves to "All" at draw time (see the
+    // pane), so a profile coming back restores the filter with it.
+    $persoProfile.set(normalizePersoProfile(store?.get?.(PROFILE_FILTER_KEY, '')))
     applyPref(SECTIONS_KEY, store?.get?.(SECTIONS_KEY, EMPTY_SECTIONS))
     applyPref(COLORS_KEY, store?.get?.(COLORS_KEY, {}))
     applyPref(SESSION_ORDER_KEY, store?.get?.(SESSION_ORDER_KEY, {}))
@@ -8252,6 +8362,122 @@ function ProfileChatEmpty({ sessionId }) {
   })
 }
 
+/** How wide one disc in the rail is. Small on purpose: the pane is 280px and
+ *  the rail is chrome beside the list, not a second column of it. */
+const RAIL_FACE = 26
+
+/** The flat list's profile rail: one disc per profile, "All" on top.
+ *
+ *  A FILTER, not decoration: pressing a disc narrows the list below it to that
+ *  profile's sessions, and pressing "All" gives every profile back (the user,
+ *  2026-12-01, pointing at the desktop sidebar's own avatar column: "it's
+ *  essentially a filter to only display the session from that profile, thus the
+ *  'all' on top").
+ *
+ *  The light under a disc is the SAME aggregate the roster row paints
+ *  (`$profileDots` + `ROLLUP_DOT`), never a second opinion: a rail that
+ *  disagreed with the row above it would be two answers to one question. A
+ *  profile with nothing waiting keeps its neutral dot, so the column reads as a
+ *  column rather than as a coincidence of spacing — and the disc for a profile
+ *  with no loaded sessions stays, because a filter that hides a profile's
+ *  existence is the wrong kind of empty.
+ *
+ *  Every profile gets a disc even though the pane is 280px wide: twenty-six
+ *  pixels of face and one gap is less than the roster spends on a caret. */
+function ProfileRail({ dots, onPick, profiles, selected, t }) {
+  const isOn = name => (name ? name === selected : !selected)
+  const disc = (key, node, rollup, title) =>
+    jsx(
+      'button',
+      {
+        'aria-label': title,
+        'aria-pressed': isOn(key) ? 'true' : 'false',
+        'data-profile-filter': key || 'all',
+        'data-profile-filter-active': isOn(key) ? 'true' : 'false',
+        className: cn(
+          'flex shrink-0 flex-col items-center rounded-md px-0.5 py-0.5',
+          isOn(key) ? 'ring-2 ring-(--ui-accent)' : 'hover:bg-(--chrome-action-hover)'
+        ),
+        // The ring is a UTILITY, not an inline shadow: the pane's session rows
+        // prove "no inline `box-shadow` anywhere" (tests/run.mjs, the focus
+        // glow), and an inline ring here would break that proof for every row.
+        // `ring-2 ring-(--ui-accent)` is the pair core itself uses on a picked
+        // avatar (hermes-bots/avatar-picker.tsx).
+        onClick: () => onPick(key),
+        title,
+        type: 'button',
+        children: [
+          jsx(
+            'span',
+            {
+              className: 'flex items-center justify-center overflow-hidden',
+              style: { borderRadius: AVATAR_RADIUS },
+              children: node
+            },
+            'face'
+          ),
+          // A FIXED light cell, drawn even before a rollup lands: the discs must
+          // sit on one baseline whether or not something is waiting, and a
+          // profile the poll has not reached yet reads as the neutral dot rather
+          // than as a missing disc.
+          jsx(
+            'span',
+            {
+              'aria-hidden': 'true',
+              className: 'flex h-1.5 items-center justify-center',
+              children: jsx('span', { className: ROLLUP_DOT[rollup ? rollup.state : 'idle'] }, 'dot')
+            },
+            'light'
+          )
+        ]
+      },
+      `rail-${key || 'all'}`
+    )
+
+  return jsx(
+    'div',
+    {
+      'aria-label': t('profileRail'),
+      'data-profile-rail': '',
+      className: 'flex shrink-0 flex-col items-center gap-1 px-1 py-1',
+      role: 'group',
+      children: [
+        disc(
+          '',
+          jsx(
+            'span',
+            {
+              'aria-hidden': 'true',
+              className: 'flex items-center justify-center text-(--ui-text-secondary)',
+              style: {
+                borderRadius: AVATAR_RADIUS,
+                background: 'var(--chrome-action-hover)',
+                height: RAIL_FACE,
+                width: RAIL_FACE
+              },
+              children: jsx(Codicon, { name: 'organization' }, 'glyph')
+            },
+            'all-face'
+          ),
+          railAllDot(dots),
+          railTitle(t('allProfiles'), railAllDot(dots), t)
+        ),
+        ...(profiles || []).map(row => {
+          const rollup = dots?.[row.name] || null
+
+          return disc(
+            row.name,
+            jsx(Avatar, { row, size: RAIL_FACE }, 'avatar'),
+            rollup,
+            railTitle(row.label || row.name, rollup, t)
+          )
+        })
+      ]
+    },
+    'profile-rail'
+  )
+}
+
 /** The pane's body: one activity-ordered list over every profile, its group
  *  boxes anchored where their newest member would have been. */
 function PersoList({
@@ -13143,6 +13369,10 @@ function MessengerPane() {
   // sort can only be right if each profile hands over enough rows to sort, and
   // the drawn page is capped once, below.
   const expanded = useValue($expanded)
+  // The rail's filter and the aggregate lights it paints — the same atoms the
+  // roster rows read, so a disc and a row can never disagree.
+  const persoProfile = useValue($persoProfile)
+  const profileDots = useValue($profileDots)
   const openNames = rows.map(row => row.name).sort()
   const sessions = useQuery({
     queryKey: [ID, 'sessions', openNames.join('|'), FLAT_FETCH],
@@ -13153,6 +13383,22 @@ function MessengerPane() {
     retry: false
   })
   const byProfile = sessions.data || {}
+  // Which profile the RAIL is narrowing the flat list to, resolved against the
+  // profiles that exist RIGHT NOW: a filter parked on a profile that has been
+  // deleted or hidden draws the whole list rather than an empty one nobody can
+  // explain, and the stored name is left alone so the profile coming back
+  // brings its filter back with it.
+  //
+  // Function scope, not the list's branch: the toolbar above reports this
+  // slice's session count in both bodies, and a value declared inside the
+  // branch is one ReferenceError away from a pane that draws nothing.
+  const railProfile = rows.some(row => row.name === persoProfile) ? persoProfile : ''
+  // The rail narrows whichever map feeds the list — the hits while a search is
+  // live, the recent page otherwise — so a needle and a profile compound
+  // instead of one silently winning (see ProfileRail).
+  const flatSource = restrictByProfile(searching ? hits : byProfile, railProfile)
+  const nothingInProfile =
+    Boolean(railProfile) && !searching && Object.keys(flatSource).length === 0
   // 2.4.0: the boxes are the desktop's PROJECTS. The tree is read on the same
   // poll as the session load, and the document is recomputed from it in the
   // effect below — the pane WRITES `messenger-session-groups-v1`, it does not
@@ -13909,43 +14155,69 @@ function MessengerPane() {
     // While a query is live the MATCHES are the list (the roster's own
     // precedence rule), so the flat view is fed the hits instead of the recent
     // page — and a profile that answers the needle is never hidden because it
-    // had nothing recent.
-    const flatSource = searching ? hits : byProfile
+    // had nothing recent. `flatSource` (function scope, above) is that map
+    // narrowed again by the rail.
 
     body = jsxs('div', {
-      className: 'grid min-w-0 grid-cols-1',
+      // The rail sits BESIDE the list, not above it: the pane is a 280px
+      // column, and a horizontal strip of twenty-six faces would eat a row of
+      // the list it is filtering.
+      className: 'flex min-w-0 items-stretch',
       children: [
-        jsx(PersoList, {
-          byProfile: flatSource,
-          cap: flatCap,
-          cut: archiveCut,
-          cutBar,
-          // Group drag lives in the pane (its window-level listeners own the
-          // gesture); the list only reports what is held and what is under it.
-          drag,
-          dropAt,
-          handlers: persoHandlers,
-          nowMs,
-          onDragStart: startDrag,
-          onMore: () => setFlatCap(count => count + FLAT_PAGE),
-          onToggleHidden: () => setRevealHidden(revealed => !revealed),
-          profileRows: Object.fromEntries(rows.map(row => [row.name, row])),
-          revealHidden,
-          searching,
+        jsx(ProfileRail, {
+          dots: profileDots,
+          onPick: setPersoProfile,
+          profiles: rows,
+          selected: railProfile,
           t
-        }, 'flat-list'),
-        // The archive is a SECTION of this one list, not a drill-down: it is
-        // the same pane, one scroll further, and it is the only listing that
-        // needs the pane's own backend (see loadArchivedRows).
-        jsx(ArchivedSection, {
-          handlers: persoHandlers,
-          names: rows.map(row => row.name),
-          nowMs,
-          onToggle: () => setArchOpen(open => !open),
-          open: archOpen,
-          profileRows: Object.fromEntries(rows.map(row => [row.name, row])),
-          t
-        }, 'archived-section')
+        }, 'profile-rail'),
+        jsxs('div', {
+          className: 'grid min-w-0 flex-1 grid-cols-1',
+          children: [
+            // A profile with nothing in the page is an ANSWER, not a blank
+            // body: without this the filtered list reads as "loading" forever.
+            nothingInProfile
+              ? jsx('div', {
+                  className: 'min-w-0 truncate px-2.5 py-1 text-[0.6875rem] text-(--ui-text-quaternary)',
+                  'data-profile-filter-empty': railProfile,
+                  children: t('viewAllEmpty')
+                }, 'rail-empty')
+              : null,
+            jsx(PersoList, {
+              byProfile: flatSource,
+              cap: flatCap,
+              cut: archiveCut,
+              cutBar,
+              // Group drag lives in the pane (its window-level listeners own the
+              // gesture); the list only reports what is held and what is under it.
+              drag,
+              dropAt,
+              handlers: persoHandlers,
+              nowMs,
+              onDragStart: startDrag,
+              onMore: () => setFlatCap(count => count + FLAT_PAGE),
+              onToggleHidden: () => setRevealHidden(revealed => !revealed),
+              profileRows: Object.fromEntries(rows.map(row => [row.name, row])),
+              revealHidden,
+              searching,
+              t
+            }, 'flat-list'),
+            // The archive is a SECTION of this one list, not a drill-down: it is
+            // the same pane, one scroll further, and it is the only listing that
+            // needs the pane's own backend (see loadArchivedRows). It follows
+            // the rail too — a filter that left nineteen other profiles' archived
+            // rows underneath would be half a filter.
+            jsx(ArchivedSection, {
+              handlers: persoHandlers,
+              names: railProfile ? [railProfile] : rows.map(row => row.name),
+              nowMs,
+              onToggle: () => setArchOpen(open => !open),
+              open: archOpen,
+              profileRows: Object.fromEntries(rows.map(row => [row.name, row])),
+              t
+            }, 'archived-section')
+          ]
+        }, 'flat-body')
       ]
     })
   }
@@ -13969,7 +14241,11 @@ function MessengerPane() {
         // The toolbar's unit here is the SESSION: this list is every profile's
         // sessions at once, and "3/22 profiles" said nothing about it. No
         // `onNewGroup`: sections belong to the roster (see Toolbar).
-        countLabel: `${Object.values(byProfile).reduce(
+        //
+        // It counts the RAIL's slice, because the number has to describe what
+        // the list below it is drawing — a "42 sessions" over a filtered list of
+        // three is the pane lying about itself.
+        countLabel: `${Object.values(flatSource).reduce(
           (total, list) => total + (Array.isArray(list) ? list.length : 0),
           0
         )} ${t('sessionsLabel')}`,
@@ -14225,6 +14501,9 @@ export default {
         noSessions: 'Without sessions',
         older: 'Older',
         paneTitle: 'Personae',
+        // The flat list's profile rail (the avatar column that narrows the list
+        // to one profile, with "All" on top).
+        profileRail: 'Filter by profile',
         profilesLabel: 'profiles',
         // ── Perso's flat list ──
         archivedEmpty: 'Nothing archived.',
@@ -14495,6 +14774,15 @@ export const __internals = {
   VIEW_MODES,
   normalizeView,
   setPaneView,
+  // ── the flat list's profile rail (the avatar filter) ──
+  $persoProfile,
+  PROFILE_FILTER_KEY,
+  ProfileRail,
+  normalizePersoProfile,
+  railAllDot,
+  railTitle,
+  restrictByProfile,
+  setPersoProfile,
   Toolbar,
   $archiveCut,
   allSessionKeys,
