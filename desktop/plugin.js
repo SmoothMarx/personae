@@ -481,7 +481,7 @@ const AVATAR_ROW_SIZE = 17
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.10.0'
+const BUILD = '2.12.0'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 14
@@ -491,6 +491,30 @@ const AVATAR_HEAD_SIZE = 14
  *  ever pointed at a build that predates that fix, and `cron_output` is a pane-
  *  side-only token. A scheduler run must never be drawn as if it were a chat. */
 const NON_CONVERSATION_SOURCES = new Set(['cron', 'cron_output', 'webhook'])
+/** What Bot Mode titles its canonical DM with. Those sessions are created with
+ *  `hidden: true` on purpose ("Bot Mode sessions are plugin-owned" — see
+ *  hermes-bots/canonical-chat.ts), so every listing that omits hidden rows makes a
+ *  bot look abandoned: profile-f's newest conversation was a 25-message "Bot Chat"
+ *  from Nov 27 and this pane showed nothing (the user, 2026-12-01). A hidden row is
+ *  dropped EXCEPT when it is a bot's own chat: that row is the bot's recent
+ *  history, and the reason it is hidden is a sidebar it is not in. */
+const BOT_CHAT_TITLE = 'Bot Chat'
+
+/** Is this row a bot's canonical chat (the hidden-by-design one)? */
+function isBotChatSession(session) {
+  // Prefix, not equality: Bot Mode also leaves `Bot Chat (retired …)` behind when a
+  // canonical chat is re-minted, and that row is still the bot's own history.
+  return String(session?.title || '').trim().startsWith(BOT_CHAT_TITLE)
+}
+
+/** The rows a listing may show: conversations, and bot chats even while hidden. */
+function listedSessionRows(rows) {
+  return (Array.isArray(rows) ? rows : []).filter(
+    session =>
+      !NON_CONVERSATION_SOURCES.has(String(session?.source || '').trim().toLowerCase()) &&
+      (!session?.hidden || isBotChatSession(session))
+  )
+}
 /** Sources the app itself talks through — the ambient default, no chip. Every
  *  OTHER source is a channel and gets labelled (see `channelLabel`). */
 const LOCAL_SURFACES = new Set(['', 'api', 'api_server', 'cli', 'desktop', 'local', 'webui'])
@@ -6453,15 +6477,12 @@ async function resolvedMemberRows(profile, ids) {
 async function listProfileSessions(profile, pageSize = SESSIONS_PER_PROFILE) {
   const wanted = wantedSessionIds(profile)
   const page = async limit => {
-    const res = await host.request('session.list', { limit, profile })
+    // `include_hidden` is in `session.list`'s whitelist and Bot Mode's DM rows are
+    // born hidden; without it a bot with only a Bot Chat reads as silent.
+    const res = await host.request('session.list', { include_hidden: true, limit, profile })
     const raw = Array.isArray(res?.sessions) ? res.sessions : []
 
-    return {
-      count: raw.length,
-      sessions: raw.filter(
-        session => !NON_CONVERSATION_SOURCES.has(String(session?.source || '').trim().toLowerCase())
-      )
-    }
+    return { count: raw.length, sessions: listedSessionRows(raw) }
   }
 
   let limit = Math.max(SESSIONS_PER_PROFILE, Number(pageSize) || SESSIONS_PER_PROFILE)
@@ -6512,11 +6533,9 @@ async function listProfileSessions(profile, pageSize = SESSIONS_PER_PROFILE) {
  *  `session.list` takes the limit as a parameter, so this needs no backend
  *  change; 500 is a page, not a promise — the header shows the real count. */
 async function listAllSessions(profile) {
-  const res = await host.request('session.list', { limit: 500, profile })
+  const res = await host.request('session.list', { include_hidden: true, limit: 500, profile })
 
-  return (Array.isArray(res?.sessions) ? res.sessions : []).filter(
-    session => !NON_CONVERSATION_SOURCES.has(String(session?.source || '').trim().toLowerCase())
-  )
+  return listedSessionRows(res?.sessions)
 }
 
 /** P7 "View Archived": the one listing `session.list` cannot serve — its param
@@ -7151,7 +7170,9 @@ function SessionRow({
 
             itemDragStart(
               event,
-              { group, id: storedId, kind: 'session', profile },
+              // `title` rides along for the GHOST: what is under the pointer has to
+              // say which session it is, or a live drag is a blank rectangle.
+              { group, id: storedId, kind: 'session', profile, title },
               selecting ? null : onDragStart
             )
           },
@@ -8599,9 +8620,14 @@ function railBlocks({ collapsed, filed, order, rows, sections }) {
 /** The rail disc's verbs, defined ONCE so the menu can be asserted without
  *  opening it (a ContextMenu renders its content only while open). Mirrors the
  *  roster row's menu, minus the verbs that name a session. */
-function railMenuEntries({ onEditProfile, onMove, onNewest, onNewSession, row }) {
+function railMenuEntries({ onEditProfile, onMove, onNewest, onNewGroup, onNewSession, row }) {
   return [
     { icon: 'add', key: 'rail-new-session', label: 'New session', onSelect: () => onNewSession?.(row.name) },
+    // A GROUP here is the same group Bot Mode makes — one store, so the label the
+    // rail draws under the folder is the label Bot Mode shows (the user, 2026-12-01:
+    // "in the rail group question, it can be the same as the new group from bot
+    // mode"). The profile you right-clicked joins it: you aimed at it.
+    { icon: 'new-folder', key: 'rail-new-group', label: 'New group', onSelect: () => onNewGroup?.(row) },
     { icon: 'edit', key: 'rail-edit-profile', label: 'Edit profile\u2026', onSelect: () => onEditProfile?.(row) },
     { icon: 'history', key: 'rail-open-newest', label: 'Open newest session', onSelect: () => onNewest?.(row) },
     { key: 'rail-sep', separatorBefore: true },
@@ -8615,12 +8641,13 @@ function ProfileRail({
   dots,
   onEditProfile,
   onFileInto,
-  onToggleGroup,
   onMove,
+  onNewGroup,
   onNewest,
   onNewSession,
   onPick,
   onReorder,
+  onToggleGroup,
   profiles,
   selected,
   t
@@ -8634,6 +8661,10 @@ function ProfileRail({
   // still a click, and the click is still the filter.
   const [held, setHeld] = useState('')
   const [over, setOver] = useState(null)
+  // Where the held disc IS, on screen, while the pointer moves: the ghost is the
+  // drag made visible (the user, 2026-12-01: "the profile picture should move in
+  // real-time as the mouse is moving when holding the button").
+  const [point, setPoint] = useState(null)
   const heldRef = useRef('')
   const overRef = useRef(null)
   const draggedRef = useRef(false)
@@ -8665,6 +8696,8 @@ function ProfileRail({
         setHeld(name)
       }
 
+      setPoint({ x: ev.clientX, y: ev.clientY })
+
       const under = document.elementFromPoint?.(ev.clientX, ev.clientY)
       const target = railDragTarget({ clientY: ev.clientY, name, under })
 
@@ -8678,6 +8711,8 @@ function ProfileRail({
       window.removeEventListener('pointermove', move)
       window.removeEventListener('pointerup', up)
       window.removeEventListener('pointercancel', up)
+
+      setPoint(null)
 
       const dragged = heldRef.current
       const target = overRef.current
@@ -8699,7 +8734,7 @@ function ProfileRail({
   const disc = (key, node, rollup, title, row) => {
     const menu = row
       ? jsx(ContextMenuContent, {
-          children: railMenuEntries({ onEditProfile, onMove, onNewest, onNewSession, row }).map(entry =>
+          children: railMenuEntries({ onEditProfile, onMove, onNewGroup, onNewest, onNewSession, row }).map(entry =>
             entry.separatorBefore
               ? jsx(ContextMenuSeparator, {}, entry.key)
               : jsx(ContextMenuItem, { onSelect: entry.onSelect, children: menuGlyph(entry.icon, entry.label) }, entry.key)
@@ -8885,14 +8920,17 @@ function ProfileRail({
                     },
                     'face'
                   ),
+                  // The LABEL lives under the icon, centred — a group in the rail
+                  // is a named thing, not a folder with a number (the user,
+                  // 2026-12-01: "add a label, which shows underneath the icon,
+                  // centered"). The count is still in the tooltip.
                   jsx(
                     'span',
                     {
-                      'aria-hidden': 'true',
-                      className: 'flex h-1.5 items-center justify-center text-[0.5625rem] leading-none text-(--ui-text-quaternary)',
-                      children: block.count ? String(block.count) : ''
+                      className: 'w-full truncate text-center text-[0.5625rem] leading-none text-(--ui-text-quaternary)',
+                      children: block.name
                     },
-                    'light'
+                    'label'
                   )
                 ]
               },
@@ -8914,7 +8952,27 @@ function ProfileRail({
                   )
                 }))
           ]
-        })
+        }),
+        // The drag made visible: the face follows the pointer. `pointer-events-none`
+        // matters — the ghost must never be the thing `elementFromPoint` finds
+        // under the cursor, or the drop target would be the ghost itself.
+        point && held
+          ? jsx(
+              'div',
+              {
+                'aria-hidden': 'true',
+                'data-rail-ghost': held,
+                className: 'pointer-events-none fixed z-50 opacity-90',
+                style: { left: point.x - RAIL_FACE / 2, top: point.y - RAIL_FACE / 2 },
+                children: (() => {
+                  const row = (profiles || []).find(entry => entry.name === held)
+
+                  return row ? jsx(Avatar, { row, size: RAIL_FACE }) : null
+                })()
+              },
+              'ghost'
+            )
+          : null
       ]
     },
     'profile-rail'
@@ -10743,7 +10801,7 @@ function SelectBar({ armed, busy, count, onApropos, onArchive, onClear, onClose,
   })
 }
 
-function Toolbar({ onFiles, onJobs, onNewBotGroup, onNewGroup, onNewSessionDialog, onScreen, onSettings, onView, rows, t, toasts, view = 'roster' }) {
+function Toolbar({ onFiles, onJobs, onNewGroup, onNewSessionDialog, onScreen, onSettings, onView, rows, t, toasts, view = 'roster' }) {
   // The button flips between the two bodies, so its label and glyph are both
   // chosen by the view it goes TO. Named here, not inline, because the codicon
   // extractor reads the letters this object asks for — a quoted comparison
@@ -10875,17 +10933,10 @@ function Toolbar({ onFiles, onJobs, onNewBotGroup, onNewGroup, onNewSessionDialo
                   },
                   'new-session'
                 ),
-                // A BOT GROUP is a room several bots talk in — the thing Bot Mode
-                // calls a group chat. This pane has no API to create one (see the
-                // release note), so the verb opens Bot Mode rather than pretending.
-                jsx(
-                  DropdownMenuItem,
-                  {
-                    onSelect: onNewBotGroup,
-                    children: [jsx(Codicon, { className: 'mr-1.5', name: 'comment-discussion' }, 'glyph'), t('newBotGroup')]
-                  },
-                  'new-bot-group'
-                ),
+                // No "New bot group": a room is Bot Mode's object and this pane has
+                // no surface to create one, so the entry offered a promise it could
+                // not keep. Removed (the user, 2026-12-01: "If not, you can remove
+                // that option from the list").
                 jsx(DropdownMenuSeparator, {}, 'sep-group'),
                 typeof onNewGroup === 'function'
                   ? jsx(
@@ -13964,6 +14015,9 @@ function MessengerPane() {
   // P10 drag state: which grip is held, and what is under the pointer. Both are
   // transient — a drag that never lands leaves nothing behind.
   const [drag, setDrag] = useState(null)
+  // Where the held row IS (the ghost's anchor). Set on the press and on every move
+  // of the pane's own drag listener.
+  const [dragPoint, setDragPoint] = useState(null)
   const [dropAt, setDropAt] = useState(null)
   const [trace, setTrace] = useState('')
   // Session rename is its own slot: the group field and a session field can be
@@ -14204,6 +14258,7 @@ function MessengerPane() {
   const startDrag = (event, next) => {
     event?.preventDefault?.()
     setDrag(next)
+    setDragPoint({ x: event?.clientX || 0, y: event?.clientY || 0 })
     setTrace(DND_TRACE ? `grip down: ${JSON.stringify(next)}` : '')
   }
 
@@ -14217,6 +14272,8 @@ function MessengerPane() {
     }
 
     const move = event => {
+      setDragPoint({ x: event.clientX, y: event.clientY })
+
       const pane = document
         .elementFromPoint?.(event.clientX, event.clientY)
         ?.closest?.('[data-pane-scroll]')
@@ -14240,6 +14297,7 @@ function MessengerPane() {
     const abort = () => {
       setDropAt(null)
       setDrag(null)
+      setDragPoint(null)
     }
     const up = event => {
       const target = elementAt(event.clientX, event.clientY)
@@ -14247,6 +14305,7 @@ function MessengerPane() {
 
       setDropAt(null)
       setDrag(null)
+      setDragPoint(null)
       setTrace(
         DND_TRACE
           ? `drag ${drag.kind} → target ${JSON.stringify(target)} → action ${JSON.stringify(action)}`
@@ -14846,6 +14905,14 @@ function MessengerPane() {
               setProfileOrder(moveProfileOrder(profileOrder, rows, name, names[from + delta], delta < 0))
             }
           },
+          onNewGroup: row => {
+            const id = createSection(nextSectionName())
+
+            // Create, then file the profile you aimed at — make-first, fill-second.
+            if (id) {
+              moveToSection([row.name], id)
+            }
+          },
           onNewest: row => openProfileSessions(row, byProfile[row.name] || []),
           onNewSession: name => newSession(name),
           onPick: setPersoProfile,
@@ -14957,18 +15024,6 @@ function MessengerPane() {
         },
         // "New session → which profile?" is a dialog (no submenu family in the SDK).
         onNewSessionDialog: () => $newSessionOpen.set(true),
-        // A BOT GROUP is a room several bots talk in — Bot Mode's own object. This
-        // pane cannot create one (no SDK surface), so the verb opens Bot Mode
-        // rather than pretending to make one; see the release note.
-        onNewBotGroup: () => {
-          const run = ctxRef?.runAction
-
-          if (typeof run === 'function') {
-            void run('nav.profiles')
-          }
-
-          host.notify?.('Bot groups are made in Bot Mode — opened Profiles for you.', 'Bot group')
-        },
         onFiles: openCoreFiles,
         onSettings: () => $settingsOpen.set(true),
         // The right-hand surfaces, grouped behind one button (see Toolbar).
@@ -15118,6 +15173,22 @@ function MessengerPane() {
             children: `${t('searchNothing')} “${needle}”`
           })
         : null,
+      // The held row follows the pointer: the same ghost the rail draws, for a
+      // session or a group (the user, 2026-12-01: "drag and drop should be live").
+      drag && dragPoint
+        ? jsx(
+            'div',
+            {
+              'aria-hidden': 'true',
+              'data-drag-ghost': String(drag.kind || ''),
+              className:
+                'pointer-events-none fixed z-50 max-w-56 truncate rounded-md bg-(--ui-bg-primary) px-2 py-1 text-[0.6875rem] opacity-90 shadow-lg ring-1 ring-(--ui-stroke-tertiary)',
+              style: { left: dragPoint.x + 12, top: dragPoint.y + 8 },
+              children: drag.title || drag.name || drag.profile || 'Moving…'
+            },
+            'drag-ghost'
+          )
+        : null,
       // The cut used to be confirmed HERE (top of the list), which put the
       // question a screenful away from the row it was about (the user,
       // 2026-11-03). It is now placed by the row itself — see ProfileRow's
@@ -15218,7 +15289,6 @@ export default {
         panelFiles: 'File browser',
         panelScreen: 'Profile screen',
         panelJobs: 'Scheduled jobs',
-        newBotGroup: 'New bot group',
         newSessionGroup: 'New session group',
         newSessionPick: 'Which profile should the new session belong to?',
         activityLabel: 'Activity',
@@ -15507,6 +15577,8 @@ export const __internals = {
   $listView,
   // ── the pane's view switch (Personae ⇄ Perso) ──
   $paneView,
+  isBotChatSession,
+  listedSessionRows,
   pickerGroups,
   railDragTarget,
   $newSessionOpen,
