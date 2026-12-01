@@ -31,6 +31,7 @@ Right now, it is a plugin for the **Hermes Desktop** app.
 | 🖱️ **Profile-aware clicks** | A session under another profile moves the app there, and the tab strip follows |
 | ✅ **Multi-select** | Tick a set, then archive, delete, or Apropos them in one go |
 | 🔀 **Two views, one button** | The roster — a row per profile, its sessions under it — or **Perso**, every profile's sessions in one activity-ordered list. The button beside multi-select flips between them, and the pane remembers which you chose |
+| 🎚️ **Profile rail** | In Perso, the avatar column down the left edge is a filter: press a profile and the list narrows to its sessions, "All" on top gives every profile back. Each disc carries that profile's own status light |
 | 🗂️ **Profile groups** | Named sections shared with the Bots pane; an empty one explains how to fill it |
 | 🌱 **Apropos** *(beta)* | A fresh session that already knows the background of the ones you picked |
 | 🗑️ **Honest deletes** | Deleting a group never deletes sessions; a chain goes only when you say so |

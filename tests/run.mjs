@@ -9132,10 +9132,28 @@ h.rest.byProfile = {}
     rowIds.join(',') === 'd-1,z-1',
     rowIds.join(',')
   )
+  // The rail puts the same picture in its OWN column, so the assertion is
+  // row-scoped: the face must ride ON the row it belongs to — and the profile
+  // that has no picture must not borrow its neighbour's.
+  const flatRowAt = id => {
+    const at = flatMarkup.indexOf(`data-session="${id}"`)
+
+    if (at < 0) {
+      return ''
+    }
+
+    const rest = flatMarkup.slice(at)
+    const end = rest.indexOf('data-session="', 1)
+
+    return end < 0 ? rest : rest.slice(0, end)
+  }
+
   check(
     'the profile’s PICTURE rides on its row',
-    flatMarkup.includes(AVATAR_DATA_URL) && (flatMarkup.match(/<img/g) || []).length === 1,
-    (flatMarkup.match(/<img/g) || []).length + ' img'
+    (flatRowAt('z-1').match(/<img/g) || []).length === 1 &&
+      flatRowAt('z-1').includes(AVATAR_DATA_URL) &&
+      (flatRowAt('d-1').match(/<img/g) || []).length === 0,
+    `zulu ${(flatRowAt('z-1').match(/<img/g) || []).length} img, default ${(flatRowAt('d-1').match(/<img/g) || []).length} img`
   )
   check(
     'the profile’s NAME rides beside the title',
@@ -9154,6 +9172,161 @@ h.rest.byProfile = {}
     'dot before img'
   )
   check('no profile ROW is drawn — the roster is gone', !flatMarkup.includes('data-profile-row'))
+
+  // ── the profile rail: the avatar column that FILTERS the flat list ─────────
+  //
+  // Pedro, 2026-12-01, pointing at the desktop's own sidebar: "it's essentially
+  // a filter to only display the session from that profile, thus the 'all' on
+  // top". A rail that only draws faces is decoration, so these checks pin the
+  // things that make it a filter: All is first and default, a disc narrows the
+  // list AND the toolbar count, a profile with nothing answers instead of
+  // drawing blank, the press persists, and the light under a disc is the
+  // roster's own aggregate rather than a second opinion.
+
+  const railDisc = (html, key) => {
+    const at = html.indexOf(`data-profile-filter="${key}"`)
+
+    if (at < 0) {
+      return ''
+    }
+
+    const rest = html.slice(at)
+    const end = rest.indexOf('data-profile-filter="', 1)
+
+    return end < 0 ? rest : rest.slice(0, end)
+  }
+  const discKeys = html => [...html.matchAll(/data-profile-filter="([^"]+)"/g)].map(m => m[1])
+  const drawnIds = html => [...html.matchAll(/data-session="([^"]*)"/g)].map(m => m[1])
+
+  check(
+    'the rail draws All first, then one disc per profile',
+    discKeys(flatMarkup).join(',') === 'all,default,zulu',
+    discKeys(flatMarkup).join(',')
+  )
+  check(
+    '…with "All" the filter a fresh window is on',
+    railDisc(flatMarkup, 'all').includes('data-profile-filter-active="true"') &&
+      !railDisc(flatMarkup, 'zulu').includes('data-profile-filter-active="true"'),
+    'the default selection is not All'
+  )
+  check(
+    'the rail is the FLAT list’s chrome — the roster keeps its profile rows',
+    !renderRoster().includes('data-profile-rail'),
+    'a filter rail was drawn over the roster, where profiles are already rows'
+  )
+  check(
+    'the toolbar counts every profile’s sessions before a disc is pressed',
+    flatMarkup.includes('2 sessions ·'),
+    (flatMarkup.match(/\d+ sessions ·[^<]*/) || [''])[0]
+  )
+
+  // The light under a disc is the roster's OWN aggregate (`$profileDots`), so a
+  // profile that is merely producing must stay dark and a waiting one must be
+  // amber wherever it is drawn.
+  __internals.$profileDots.set({
+    default: { counts: { 'needs-input': 0, unread: 0, working: 2 }, count: 0, state: 'idle' },
+    zulu: { counts: { 'needs-input': 2, unread: 0, working: 0 }, count: 2, state: 'needs-input' }
+  })
+  const litMarkup = render()
+
+  check(
+    'a disc lights with the same aggregate the roster row paints',
+    railDisc(litMarkup, 'zulu').includes('bg-amber-500') &&
+      railDisc(litMarkup, 'default').includes('bg-(--ui-text-quaternary)'),
+    'the rail disagrees with the profile row'
+  )
+  check(
+    '…a merely RUNNING profile stays dark, and "All" takes the worst light',
+    !railDisc(litMarkup, 'default').includes('bg-amber-500') &&
+      railDisc(litMarkup, 'all').includes('bg-amber-500'),
+    railDisc(litMarkup, 'all').slice(0, 200)
+  )
+  check(
+    '…and the tooltip says how much is waiting, on the disc and on All',
+    railDisc(litMarkup, 'zulu').includes('2 waiting') &&
+      railDisc(litMarkup, 'all').includes('2 waiting'),
+    railDisc(litMarkup, 'all').slice(0, 240)
+  )
+  __internals.$profileDots.set({})
+
+  // A press. The static render cannot click, so the atom is set exactly as the
+  // press sets it and the tree is asked again.
+  __internals.setPersoProfile('zulu')
+  const filteredMarkup = render()
+
+  check(
+    'pressing a disc narrows the list to that profile — and the count with it',
+    drawnIds(filteredMarkup).join(',') === 'z-1' && filteredMarkup.includes('1 sessions ·'),
+    `${drawnIds(filteredMarkup).join(',')} / ${(filteredMarkup.match(/\d+ sessions ·/) || [''])[0]}`
+  )
+  check(
+    '…the disc it pressed is the one drawn as on',
+    railDisc(filteredMarkup, 'zulu').includes('data-profile-filter-active="true"') &&
+      !railDisc(filteredMarkup, 'all').includes('data-profile-filter-active="true"'),
+    'the ring did not follow the press'
+  )
+  check(
+    '…and the choice is what the next launch opens on',
+    (() => {
+      const stored = h.storage[__internals.PROFILE_FILTER_KEY]
+
+      __internals.$persoProfile.set('')
+      plugin.register(ctx) // loadPrefs() re-reads storage, as a relaunch would
+
+      const openedOn = __internals.$persoProfile.get()
+
+      __internals.setPersoProfile('')
+
+      return stored === 'zulu' && openedOn === 'zulu'
+    })(),
+    `stored ${h.storage[__internals.PROFILE_FILTER_KEY]}, opened on ${__internals.$persoProfile.get()}`
+  )
+  // A button that draws and does nothing is the failure mode this check exists
+  // for — the same rule the view switch follows.
+  check(
+    '…and the press runs the pane’s own setter, not a local afterthought',
+    /onPick: setPersoProfile/.test(SRC),
+    'the rail’s call site is not wired to setPersoProfile'
+  )
+
+  // A profile with nothing in the page is an ANSWER. Without this the filtered
+  // list is indistinguishable from a body that never loaded.
+  const savedFlatRoster = h.queryResults['personae|roster']
+
+  h.queryResults['personae|roster'] = {
+    data: [
+      ...flatRows,
+      { hasAvatar: false, label: 'Lima', lastActiveMs: nowS * 1000, name: 'lima', preview: 'l', sessionId: 'sl' }
+    ],
+    error: null,
+    isError: false,
+    isPending: false
+  }
+  __internals.setPersoProfile('lima')
+  const emptyProfileMarkup = render()
+
+  check(
+    'a profile with nothing loaded draws an answer, not a blank body',
+    emptyProfileMarkup.includes('data-profile-filter-empty="lima"') &&
+      drawnIds(emptyProfileMarkup).length === 0,
+    emptyProfileMarkup.slice(emptyProfileMarkup.indexOf('data-profile-rail'), emptyProfileMarkup.indexOf('data-profile-rail') + 400)
+  )
+  // A filter parked on a profile that has been deleted or hidden must not leave
+  // the user staring at nothing: it resolves to All — and the stored name is
+  // kept, so a profile that comes back brings its filter with it.
+  __internals.setPersoProfile('ghost')
+  const ghostMarkup = render()
+
+  check(
+    'a filter parked on a profile that is gone falls back to All, keeping the name',
+    drawnIds(ghostMarkup).join(',') === 'd-1,z-1' &&
+      __internals.$persoProfile.get() === 'ghost' &&
+      railDisc(ghostMarkup, 'all').includes('data-profile-filter-active="true"'),
+    `${drawnIds(ghostMarkup).join(',')} / stored ${__internals.$persoProfile.get()}`
+  )
+
+  h.queryResults['personae|roster'] = savedFlatRoster
+  __internals.setPersoProfile('')
 
   // ── a single-profile box carries the identity on its HEADING ──────────────
   // The reviewer, 2026-11-11: "if the sessions in a group all belong to the same
