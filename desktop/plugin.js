@@ -481,7 +481,7 @@ const AVATAR_ROW_SIZE = 17
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.8.0'
+const BUILD = '2.9.0'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 14
@@ -1906,6 +1906,19 @@ function sessionGroupBlocks(sessions, state, profile, released, cap = SESSIONS_P
       continue
     }
 
+    const members = list.filter(session => memberGroupFor(slice.members, session) === group.id)
+
+    // HOME draws nothing while it is empty (Pedro, 2026-12-01: "there's still a
+    // bunch of 'home' session groups that are empty"). Home is the bucket for
+    // sessions with no project, so an empty Home is not a group — it is the absence
+    // of one, and it appeared once per profile because the tree lists the bucket
+    // whether or not anything is in it. Every OTHER empty box stays: a group the
+    // user just made has no members yet, and it has to be visible to be a drop
+    // target.
+    if (!members.length && group.id === NO_PROJECT_ID) {
+      continue
+    }
+
     blocks.push({
       // The mark travels with the block: the heading draws the diamond from it.
       apropos: group.apropos === true,
@@ -1913,7 +1926,7 @@ function sessionGroupBlocks(sessions, state, profile, released, cap = SESSIONS_P
       color: group.color || null,
       id: group.id,
       name: group.name,
-      sessions: list.filter(session => memberGroupFor(slice.members, session) === group.id)
+      sessions: members
     })
   }
 
@@ -8794,7 +8807,13 @@ function ProfileRail({
     {
       'aria-label': t('profileRail'),
       'data-profile-rail': '',
-      className: 'flex shrink-0 flex-col items-center gap-1 px-1 py-1',
+      // Its OWN scroll: the rail is a column of faces that can outgrow the pane
+      // while the session list beside it keeps its own (Pedro, 2026-12-01: "is it
+      // possible to have the vertical profile list scroll independently from the
+      // sessions list?"). `min-h-0` is what lets a flex child scroll at all;
+      // `overscroll-contain` keeps a flick at its end from yanking the list.
+      className:
+        'flex min-h-0 shrink-0 flex-col items-center gap-1 overflow-y-auto overscroll-contain px-1 py-1',
       role: 'group',
       children: [
         disc(
@@ -10341,7 +10360,10 @@ function NewSessionDialog({ onClose, onPick, open, rows, t }) {
     },
     open,
     children: jsx(DialogContent, {
-      className: 'max-w-sm',
+      // Wide enough for a MOSAIC of faces rather than a list of names (Pedro,
+      // 2026-12-01). Four columns at this width; the grid wraps for however many
+      // profiles exist.
+      className: 'max-w-2xl',
       children: jsxs('div', {
         className: 'grid gap-3',
         children: [
@@ -10355,13 +10377,13 @@ function NewSessionDialog({ onClose, onPick, open, rows, t }) {
             ]
           }),
           jsx('div', {
-            className: 'grid max-h-72 gap-0.5 overflow-y-auto',
+            className: 'grid max-h-96 grid-cols-4 gap-1.5 overflow-y-auto',
             children: (rows || []).map(row =>
               jsxs(
                 RowButton,
                 {
                   className:
-                    'flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-(--chrome-action-hover)',
+                    'flex min-w-0 flex-col items-center gap-1.5 rounded-md px-2 py-2 hover:bg-(--chrome-action-hover)',
                   'data-new-session-profile': row.name,
                   onClick: () => {
                     onPick(row.name)
@@ -10369,7 +10391,11 @@ function NewSessionDialog({ onClose, onPick, open, rows, t }) {
                   },
                   children: [
                     jsx('div', { className: 'min-w-0 overflow-hidden', children: jsx(Avatar, { row }) }, 'avatar'),
-                    jsx('span', { className: 'min-w-0 flex-1 truncate text-xs', children: row.label || row.name }, 'label')
+                    jsx(
+                      'span',
+                      { className: 'w-full truncate text-center text-[0.6875rem]', children: row.label || row.name },
+                      'label'
+                    )
                   ]
                 },
                 `pick-${row.name}`
@@ -10382,7 +10408,7 @@ function NewSessionDialog({ onClose, onPick, open, rows, t }) {
   })
 }
 
-function SettingsDialog({ activity, onActivity, onClose, open, t }) {
+function SettingsDialog({ activity, onActivity, onClose, onToggleToasts, open, t, toasts }) {
   return jsx(Dialog, {
     onOpenChange: value => {
       if (!value) {
@@ -10444,6 +10470,25 @@ function SettingsDialog({ activity, onActivity, onClose, open, t }) {
                   },
                   `activity-${value}`
                 )
+              )
+            ]
+          }),
+          // The bell's one job, as a setting.
+          jsxs('button', {
+            'aria-pressed': toasts ? 'true' : 'false',
+            'data-toasts-toggle': '',
+            className: 'flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs hover:bg-(--chrome-action-hover)',
+            onClick: onToggleToasts,
+            type: 'button',
+            children: [
+              jsx(Codicon, { name: toasts ? 'bell' : 'bell-slash' }, 'glyph'),
+              jsx(
+                'span',
+                {
+                  className: 'min-w-0 flex-1 truncate',
+                  children: toasts ? t('toastsOn') : t('toastsOff')
+                },
+                'label'
               )
             ]
           }),
@@ -10605,7 +10650,7 @@ function SelectBar({ armed, busy, count, onApropos, onArchive, onClear, onClose,
   })
 }
 
-function Toolbar({ onBell, onFiles, onJobs, onNewBotGroup, onNewGroup, onNewSessionDialog, onScreen, onSettings, onView, rows, t, toasts, view = 'roster' }) {
+function Toolbar({ onFiles, onJobs, onNewBotGroup, onNewGroup, onNewSessionDialog, onScreen, onSettings, onView, rows, t, toasts, view = 'roster' }) {
   // The button flips between the two bodies, so its label and glyph are both
   // chosen by the view it goes TO. Named here, not inline, because the codicon
   // extractor reads the letters this object asks for — a quoted comparison
@@ -10619,21 +10664,8 @@ function Toolbar({ onBell, onFiles, onJobs, onNewBotGroup, onNewGroup, onNewSess
   return jsxs('div', {
     className: 'flex min-w-0 items-center justify-end gap-0.5 px-2.5 pt-2.5 pb-1.5',
     children: [
-      jsx(
-        Tip,
-        {
-          label: toasts ? t('toastsOn') : t('toastsOff'),
-          children: jsx(Button, {
-            'aria-label': t('toasts'),
-            className: 'rounded-md text-(--ui-text-tertiary) hover:text-foreground',
-            onClick: onBell,
-            size: 'icon-xs',
-            variant: 'ghost',
-            children: jsx(Codicon, { name: toasts ? 'bell' : 'bell-slash' })
-          })
-        },
-        'bell'
-      ),
+      // No bell: activity notifications are a SETTING (Pedro, 2026-12-01: "remove
+      // the bell, since the notifications are inside the settings now").
       jsx(
         Tip,
         {
@@ -13151,6 +13183,18 @@ function SessionListView({
   // 2026-10-16: "In 'View Archived', allow the user to multiselect").
   const [selecting, setSelecting] = useState(false)
   const [selectedKeys, setSelectedKeys] = useState([])
+
+  // Right-click NEVER starts a batch (Pedro, 2026-12-01: "right-clicking on a
+  // session should not activate multiselect, the user already has the option to
+  // 'select'"). While a batch IS open it extends it — that is how the eleventh row
+  // joins. "Select" in the row menu is the only door in.
+  const rightClickSelect = key => {
+    if (!selecting) {
+      return
+    }
+
+    setSelectedKeys(keys => clickSelect(keys, key))
+  }
   const [status, setStatus] = useState('')
   const [armedDelete, setArmedDelete] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -13302,11 +13346,7 @@ function SessionListView({
             // menu is an explicit act, and entering a mode from it would put a
             // batch bar over a list the user only wanted one verb in).
             onRightClickSelect: key => {
-              // Pedro, 2026-11-30: "when a user selects a bot or session (via
-              // right-click menu), it automatically goes into multiselect" — the
-              // checkbox toggle is gone, so the right-click IS the door.
-              setSelecting(true)
-              setSelectedKeys(keys => clickSelect(keys, key))
+              rightClickSelect(key)
             },
             onSelect: (name, storedId) => {
               setSelecting(true)
@@ -13811,6 +13851,18 @@ function MessengerPane() {
   // P11 select mode — transient by design (see the note above sessionKey).
   const [selecting, setSelecting] = useState(false)
   const [selectedKeys, setSelectedKeys] = useState([])
+
+  // Right-click NEVER starts a batch (Pedro, 2026-12-01: "right-clicking on a
+  // session should not activate multiselect, the user already has the option to
+  // 'select'"). While a batch IS open it extends it — that is how the eleventh row
+  // joins. "Select" in the row menu is the only door in.
+  const rightClickSelect = key => {
+    if (!selecting) {
+      return
+    }
+
+    setSelectedKeys(keys => clickSelect(keys, key))
+  }
   const [selectStatus, setSelectStatus] = useState('')
   const [batching, setBatching] = useState(false)
   // Delete fires on the second press (see SelectBar). Reset on every batch and
@@ -14415,11 +14467,7 @@ function MessengerPane() {
                             setSelectedKeys([sessionKey(name, storedId)])
                           },
                           onRightClickSelect: key => {
-              // Pedro, 2026-11-30: "when a user selects a bot or session (via
-              // right-click menu), it automatically goes into multiselect" — the
-              // checkbox toggle is gone, so the right-click IS the door.
-              setSelecting(true)
-              setSelectedKeys(keys => clickSelect(keys, key))
+              rightClickSelect(key)
             },
                           loadFailed: failedProfiles.has(row.name),
                           onEditProfile: setEditingProfileRow,
@@ -14629,11 +14677,7 @@ function MessengerPane() {
       },
       onRenameSubmit: submitSessionRename,
       onRightClickSelect: key => {
-              // Pedro, 2026-11-30: "when a user selects a bot or session (via
-              // right-click menu), it automatically goes into multiselect" — the
-              // checkbox toggle is gone, so the right-click IS the door.
-              setSelecting(true)
-              setSelectedKeys(keys => clickSelect(keys, key))
+              rightClickSelect(key)
             },
       onSelect: (profile, storedId) => {
         setSelecting(true)
@@ -14816,7 +14860,6 @@ function MessengerPane() {
 
           host.notify?.('Bot groups are made in Bot Mode — opened Profiles for you.', 'Bot group')
         },
-        onBell: toggleToasts,
         onFiles: openCoreFiles,
         onSettings: () => $settingsOpen.set(true),
         // The right-hand surfaces, grouped behind one button (see Toolbar).
@@ -14834,8 +14877,10 @@ function MessengerPane() {
         activity,
         onActivity: setActivity,
         onClose: () => $settingsOpen.set(false),
+        onToggleToasts: toggleToasts,
         open: settingsOpen,
-        t
+        t,
+        toasts
       }),
       jsx(NewSessionDialog, {
         onClose: () => $newSessionOpen.set(false),
