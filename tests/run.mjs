@@ -767,7 +767,7 @@ check(
 
     // Labels render in English (the bundle is registered by `register`), so the
     // check reads the words the user reads.
-    return menu.includes('New bot group') && menu.includes('New session group') && /New session/.test(menu)
+    return !menu.includes('New bot group') && menu.includes('New session group') && /New session/.test(menu)
   })(),
   markup.slice(markup.indexOf('data-new=""'), markup.indexOf('data-new=""') + 400)
 )
@@ -10013,13 +10013,12 @@ check(
   })()
 )
 check(
-  'the + names both nouns: a session, and a group of profiles',
-  // The harness stub returns the i18n KEY, so the label reads `newBotGroup`.
-  // The roster is the body that has profile rows — Perso has no "new profile
-  // group" verb, so the menu there is sessions only (asserted below).
-  // The roster is the body that has profile rows — Perso has no "new profile
-  // group" verb, so its menu is sessions only (the flat list asserts the absence).
-  rosterMarkup.includes('data-new') && /New bot group/.test(rosterMarkup),
+  // SUPERSEDED IN PLACE (2.11.0): the + names TWO nouns now — a session and a
+  // SESSION group. "New bot group" is gone: a room is Bot Mode's object and this
+  // pane had no way to make one (Pedro, 2026-12-01: "If not, you can remove that
+  // option from the list").
+  'the + names its two nouns: a session, and a session group',
+  rosterMarkup.includes('data-new') && /New session/.test(rosterMarkup) && !/New bot group/.test(rosterMarkup),
   markup.slice(markup.indexOf('data-new'), markup.indexOf('data-new') + 200)
 )
 check(
@@ -10119,7 +10118,7 @@ check(
     const labels = entries.map(entry => entry.label).filter(Boolean)
 
     return (
-      labels.join('|') === 'New session|Edit profile…|Open newest session|Move up|Move down' &&
+      labels.join('|') === 'New session|New group|Edit profile…|Open newest session|Move up|Move down' &&
       entries.filter(entry => entry.separatorBefore).length === 1
     )
   })(),
@@ -10491,6 +10490,36 @@ check(
       owned.some(entry => entry.key === 'delete' && entry.variant === 'destructive') &&
       !project.some(entry => entry.key === 'delete')
     )
+  })()
+)
+
+// ── 2.12.0: a bot's latest conversation is a HIDDEN "Bot Chat" — show it ────
+
+check(
+  'a hidden Bot Chat is listed; any other hidden row is not',
+  (() => {
+    const rows = [
+      { hidden: true, id: 'a', title: 'Bot Chat' },
+      { hidden: true, id: 'e', title: 'Bot Chat (retired 2026-11-20)' },
+      { hidden: true, id: 'b', title: 'internal' },
+      { hidden: false, id: 'c', title: 'Real work' },
+      { hidden: false, id: 'd', title: 'cron thing', source: 'cron' }
+    ]
+
+    return __internals.listedSessionRows(rows).map(row => row.id).join(',') === 'a,e,c'
+  })(),
+  JSON.stringify(__internals.listedSessionRows([
+    { hidden: true, id: 'a', title: 'Bot Chat' },
+    { hidden: true, id: 'b', title: 'internal' },
+    { hidden: false, id: 'c', title: 'Real work' }
+  ]).map(row => row.id))
+)
+check(
+  '…and the listing ASKS for hidden rows, or it would never see one',
+  (() => {
+    const src = readFileSync(new URL('./plugin.js', import.meta.url), 'utf8')
+
+    return (src.match(/host\.request\('session\.list', \{ include_hidden: true,/g) || []).length === 2
   })()
 )
 
