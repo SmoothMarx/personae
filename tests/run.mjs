@@ -10089,6 +10089,123 @@ check(
   'a profile list survives inside the filter menu'
 )
 
+// ── 2.7.0: the rail as a Discord list ───────────────────────────────────────
+// the user, 2026-12-01: "just like discord, allow the profiles to be grouped and
+// collapsed, and once the group is clicked, they expand to show the profile list
+// of that group".
+
+const DR_ROWS = [{ name: 'zulu' }, { name: 'default' }, { name: 'kilo' }, { name: 'mike' }]
+const DR_SECTIONS = [
+  { id: 'sec-1', name: 'Clients' },
+  { id: 'sec-2', name: 'Family' }
+]
+
+check(
+  'groups come first, in their own order, each followed by its members',
+  (() => {
+    const blocks = __internals.railBlocks({
+      collapsed: [],
+      filed: { kilo: 'sec-2', zulu: 'sec-1' },
+      order: [],
+      rows: DR_ROWS,
+      sections: DR_SECTIONS
+    })
+
+    return (
+      blocks.map(block => block.kind).join(',') === 'group,group,profile,profile' &&
+      blocks[0].id === 'sec-1' &&
+      blocks[0].rows.map(row => row.name).join(',') === 'zulu' &&
+      blocks[1].rows.map(row => row.name).join(',') === 'kilo' &&
+      blocks.slice(2).map(block => block.row.name).join(',') === 'default,mike'
+    )
+  })(),
+  JSON.stringify(__internals.railBlocks({ collapsed: [], filed: { kilo: 'sec-2', zulu: 'sec-1' }, order: [], rows: DR_ROWS, sections: DR_SECTIONS }))
+)
+check(
+  'a COLLAPSED group still has its head, and contributes no member rows',
+  (() => {
+    const blocks = __internals.railBlocks({
+      collapsed: ['sec-1'],
+      filed: { zulu: 'sec-1' },
+      order: [],
+      rows: DR_ROWS,
+      sections: DR_SECTIONS
+    })
+    const head = blocks.find(block => block.id === 'sec-1')
+
+    return head?.kind === 'group' && head.collapsed === true && head.count === 1 && head.rows.length === 1
+  })()
+)
+check(
+  'an empty group keeps its head — otherwise it could never be filled',
+  (() => {
+    const blocks = __internals.railBlocks({ collapsed: [], filed: {}, order: [], rows: DR_ROWS, sections: DR_SECTIONS })
+
+    return blocks.filter(block => block.kind === 'group').length === 2 && blocks[1].count === 0
+  })()
+)
+check(
+  'the rail order is respected INSIDE a group, and among the unfiled',
+  (() => {
+    const blocks = __internals.railBlocks({
+      collapsed: [],
+      filed: { zulu: 'sec-1', default: 'sec-1' },
+      order: ['default', 'zulu', 'mike', 'kilo'],
+      rows: DR_ROWS,
+      sections: DR_SECTIONS
+    })
+
+    return blocks[0].rows.map(row => row.name).join(',') === 'default,zulu' &&
+      blocks.slice(2).map(block => block.row.name).join(',') === 'mike,kilo'
+  })()
+)
+
+// The RENDER: a folded group hides its discs, an open one shows them — and the
+// fold is the SAME store the roster's group boxes read, so one fold shows in both.
+{
+  const before = __internals.$sections.get()
+
+  __internals.$sections.set({
+    collapsed: ['sec-1'],
+    members: { zulu: 'sec-1' },
+    sections: [{ id: 'sec-1', name: 'Clients' }]
+  })
+  const folded = render()
+  __internals.toggleCollapsed('sec-1')
+  const open = render()
+  __internals.$sections.set(before)
+
+  const railOf = markup => {
+    const at = markup.indexOf('data-profile-rail')
+
+    return at < 0 ? '' : markup.slice(at, at + 8000)
+  }
+
+  check(
+    'a folded group draws its head and hides its members in the rail',
+    railOf(folded).includes('data-rail-group="sec-1"') && !railOf(folded).includes('data-rail-item="zulu"'),
+    railOf(folded).slice(0, 400)
+  )
+  check(
+    '…and pressing it (toggleCollapsed, the ROSTER’s own fold) brings them back',
+    railOf(open).includes('data-rail-group="sec-1"') && railOf(open).includes('data-rail-item="zulu"'),
+    railOf(open).slice(0, 400)
+  )
+  check(
+    'a drop on a group head FILES, and the group is the same store the roster folds',
+    (() => {
+      const src = readFileSync(new URL('./plugin.js', import.meta.url), 'utf8')
+
+      return (
+        src.includes('data-rail-group') &&
+        src.includes('onFileInto: (name, sectionId) => moveToSection([name], sectionId)') &&
+        src.includes('onToggleGroup: id => toggleCollapsed(id)')
+      )
+    })(),
+    'the rail’s group head is not wired to the section store'
+  )
+}
+
 const failedNow = results.filter(r => !r.ok)
 
 console.log(`\n${results.length - failedNow.length}/${results.length} passed`)
