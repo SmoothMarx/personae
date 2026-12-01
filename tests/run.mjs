@@ -739,8 +739,21 @@ markup = render()
 
 // ── 7. toolbar (bell · + · folder+ · search · filter) ───────────────────────
 
-check('a bell is in the toolbar', markup.includes('data-codicon="bell-slash"'), markup.match(/data-codicon="[^"]*"/g)?.join(' '))
-check('the bell reflects the persisted pref (off by default)', !markup.includes('data-codicon="bell"'))
+// SUPERSEDED IN PLACE (2.9.0): the bell left the toolbar — notifications are a
+// SETTING now (the user, 2026-12-01: "remove the bell, since the notifications are
+// inside the settings now").
+check('no bell in the toolbar', !markup.includes('data-codicon="bell-slash"') && !markup.includes('data-codicon="bell"'))
+check(
+  '…notifications are a switch inside the settings modal',
+  (() => {
+    __internals.$settingsOpen.set(true)
+    const open = render()
+    __internals.$settingsOpen.set(false)
+
+    return open.includes('data-toasts-toggle')
+  })(),
+  'the bell went nowhere'
+)
 check('a "+" starts a session with a profile', markup.includes('data-codicon="add"'))
 check('the filter menu is present', markup.includes('data-codicon="list-filter"'))
 check('the search field is present', markup.includes('data-slot="search-field"'))
@@ -6313,8 +6326,19 @@ if (process.env.DUMP_GROUPS) {
   check('SessionRow declares the prop its body renders on', srProps.includes('onRightClickSelect'))
   // SUPERSEDED IN PLACE (2.5.0): a right-click now also ENTERS select mode — the
   // checkbox toggle is gone, so this press is the only door into a batch.
-  check('…and the pane feeds it, entering select mode on the same press',
-    /onRightClickSelect: key => \{[\s\S]{0,400}?setSelecting\(true\)[\s\S]{0,200}?clickSelect\(keys, key\)/.test(SRC7))
+  // SUPERSEDED IN PLACE (2.9.0): a right-click no longer STARTS a batch (the user,
+  // 2026-12-01: "right-clicking on a session should not activate multiselect, the
+  // user already has the option to 'select'"). It extends one that is open; the
+  // row menu's Select is the door.
+  check(
+    '…and a right-click only extends a batch that is ALREADY open',
+    // BOTH components that own a batch define the guard (a single match would let
+    // the other one regress silently).
+    (SRC7.match(/const rightClickSelect = key => \{\s*if \(!selecting\) \{\s*return\s*\}[\s\S]{0,120}?clickSelect\(keys, key\)/g) || []).length === 2 &&
+      // …and every site that reports a right-click goes through it, with nothing
+      // else in the handler (the NEXT prop, onSelect, is where select mode starts).
+      (SRC7.match(/onRightClickSelect: key => \{\s*rightClickSelect\(key\)\s*\}/g) || []).length === 3
+  )
   const prStart = SRC7.indexOf('function ProfileRow({')
   const prProps = SRC7.slice(prStart, SRC7.indexOf('}) {', prStart))
   check('ProfileRow declares it too, so it can forward it', prProps.includes('onRightClickSelect'))
@@ -10306,6 +10330,53 @@ check(
 
     return src.includes('New session group') && /onNewGroup: \(\) => \{[\s\S]{0,160}?createSessionGroup\(profile, nextGroupName/.test(src)
   })()
+)
+
+// ── 2.9.0: rail scroll, the mosaic picker ───────────────────────────────────
+
+check(
+  'the rail scrolls on its own — min-h-0 and overflow-y-auto, not the pane',
+  (() => {
+    const at = markup.indexOf('data-profile-rail')
+
+    return at > 0 && /data-profile-rail[^>]*class="[^"]*overflow-y-auto/.test(markup.slice(at - 200, at + 400))
+  })(),
+  markup.slice(markup.indexOf('data-profile-rail') - 160, markup.indexOf('data-profile-rail') + 160)
+)
+check(
+  'the new-session picker is a MOSAIC of faces, not a list of names',
+  (() => {
+    __internals.$newSessionOpen.set(true)
+    const open = render()
+    __internals.$newSessionOpen.set(false)
+
+    return open.includes('grid-cols-4') && open.includes('max-w-2xl') && open.includes('text-center')
+  })(),
+  'the picker is still a narrow list'
+)
+check(
+  'Home draws no box while it holds nothing — every other empty group still does',
+  (() => {
+    const state = {
+      collapsed: [],
+      groups: [{ id: '__no_project__', name: 'Home' }, { id: 'g-empty', name: 'Mine' }],
+      members: {},
+      order: ['__no_project__', 'g-empty']
+    }
+    const blocks = __internals.sessionGroupBlocks([{ id: 's1' }], { default: state }, 'default', [], 10)
+
+    // The anonymous (null) block is what holds the unfiled row; `join` renders it
+    // as an empty string, hence the trailing comma.
+    return blocks.map(block => block.id).join(',') === 'g-empty,'
+  })(),
+  JSON.stringify(__internals.sessionGroupBlocks([{ id: 's1' }], {
+    default: {
+      collapsed: [],
+      groups: [{ id: '__no_project__', name: 'Home' }, { id: 'g-empty', name: 'Mine' }],
+      members: {},
+      order: ['__no_project__', 'g-empty']
+    }
+  }, 'default', [], 10).map(b => b.id))
 )
 
 const failedNow = results.filter(r => !r.ok)
