@@ -481,7 +481,7 @@ const AVATAR_ROW_SIZE = 17
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.7.0'
+const BUILD = '2.8.0'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 14
@@ -691,6 +691,9 @@ const $listView = atom(null)
  *  a dialog. An ATOM rather than useState so the harness can open it — a static
  *  render has no click, and a dialog nobody can prove renders is a decoration. */
 const $settingsOpen = atom(false)
+
+/** The "new session on which profile?" dialog. Window-lifetime, like the rest. */
+const $newSessionOpen = atom(false)
 
 const VIEW_KEY = 'messenger-pane-view-v1'
 const VIEW_MODES = ['roster', 'list']
@@ -1704,14 +1707,22 @@ function deriveProjectGroups({ migrated = false, sessions, slice, tree }) {
     carryLegacyChrome({ chrome, legacy, nodes, old, order, owner, sessions })
   }
 
+  // A box exists to HOLD sessions (the user, 2026-12-01: "The is still a list of
+  // groups that have 0 sessions inside. Where did they come from?"). They came
+  // from `projects.tree`, which lists every project the desktop knows — including
+  // ones with nothing filed — and this pane turned each into an empty box. A box
+  // is drawn only while it holds something; Home is drawn when it holds something
+  // too, because an empty Home is just the absence of a project.
+  const holds = id => (byProject[id] || []).length > 0
+
   for (const id of old.order) {
-    if (known.has(id) && !order.includes(id)) {
+    if (known.has(id) && !order.includes(id) && holds(id)) {
       order.push(id)
     }
   }
 
   for (const node of nodes) {
-    if (!order.includes(node.id)) {
+    if (!order.includes(node.id) && holds(node.id)) {
       order.push(node.id)
     }
   }
@@ -8582,6 +8593,13 @@ function ProfileRail({
   const [held, setHeld] = useState('')
   const [over, setOver] = useState(null)
   const holdRef = useRef(null)
+  // The gesture's own truth, in refs: `over` is a render behind on the frame the
+  // pointer is released (setOver is async), and a drag that ends must NOT also be
+  // a click — the disc's click is the FILTER, so without this a re-order silently
+  // narrowed the list and looked like "dnd doesn't work" (the user, 2026-12-01).
+  const heldRef = useRef('')
+  const overRef = useRef(null)
+  const draggedRef = useRef(false)
 
   const clearHold = () => {
     if (holdRef.current) {
@@ -8592,6 +8610,8 @@ function ProfileRail({
 
   const endDrag = () => {
     clearHold()
+    heldRef.current = ''
+    overRef.current = null
     setHeld('')
     setOver(null)
   }
@@ -8628,6 +8648,8 @@ function ProfileRail({
                 // drag, the disc must still be able to lose the pointer (a click
                 // that wanders off is a cancelled click, not a drag).
                 holdRef.current = setTimeout(() => {
+                  heldRef.current = row.name
+                  draggedRef.current = true
                   setHeld(row.name)
                   event.currentTarget?.setPointerCapture?.(event.pointerId)
                 }, HOLD_MS)
@@ -8649,7 +8671,8 @@ function ProfileRail({
                   const groupId = hitGroup.getAttribute('data-rail-group')
 
                   if (groupId) {
-                    setOver({ groupId })
+                    overRef.current = { groupId }
+                    setOver(overRef.current)
                   }
 
                   return
@@ -8669,13 +8692,17 @@ function ProfileRail({
 
                 const box = hitItem.getBoundingClientRect()
 
-                setOver({ before: event.clientY < box.top + box.height / 2, name })
+                overRef.current = { before: event.clientY < box.top + box.height / 2, name }
+                setOver(overRef.current)
               },
               onPointerUp: () => {
-                if (held && over?.groupId) {
-                  onFileInto?.(held, over.groupId)
-                } else if (held && over) {
-                  onReorder?.(held, over.name, over.before)
+                const name = heldRef.current
+                const target = overRef.current
+
+                if (name && target?.groupId) {
+                  onFileInto?.(name, target.groupId)
+                } else if (name && target) {
+                  onReorder?.(name, target.name, target.before)
                 }
 
                 endDrag()
@@ -8697,31 +8724,57 @@ function ProfileRail({
         // glow), and an inline ring here would break that proof for every row.
         // `ring-2 ring-(--ui-accent)` is the pair core itself uses on a picked
         // avatar (hermes-bots/avatar-picker.tsx).
-        onClick: () => onPick(key),
+        onClick: () => {
+          // A press that became a DRAG is not a click: the long-press has already
+          // done its work, and filtering here would hide the rows the user just
+          // rearranged.
+          if (draggedRef.current) {
+            draggedRef.current = false
+
+            return
+          }
+
+          onPick(key)
+        },
         title,
         type: 'button',
         children: [
-          jsx(
+          // The dot is ON the picture now, top right (the user, 2026-12-01: "put the
+          // status dot on the top right of the profile picture"). It used to sit in
+          // its own cell under the face, which cost every disc a baseline of height
+          // and read as a separate light. The ring is the app's own pair
+          // (`ring-2 ring-(--ui-bg-primary)`), so the dot keeps its edge against a
+          // photo without an inline shadow — the pane forbids those.
+          jsxs(
             'span',
             {
-              className: 'flex items-center justify-center overflow-hidden',
+              className: 'relative flex items-center justify-center',
               style: { borderRadius: AVATAR_RADIUS },
-              children: node
+              children: [
+                jsx(
+                  'span',
+                  {
+                    className: 'flex items-center justify-center overflow-hidden',
+                    style: { borderRadius: AVATAR_RADIUS },
+                    children: node
+                  },
+                  'face'
+                ),
+                jsx(
+                  'span',
+                  {
+                    'aria-hidden': 'true',
+                    'data-rail-dot': (rollup ? rollup.state : 'idle'),
+                    className: cn(
+                      'absolute -top-0.5 -right-0.5 size-2 rounded-full ring-2 ring-(--ui-bg-primary)',
+                      ROLLUP_DOT[rollup ? rollup.state : 'idle']
+                    )
+                  },
+                  'light'
+                )
+              ]
             },
-            'face'
-          ),
-          // A FIXED light cell, drawn even before a rollup lands: the discs must
-          // sit on one baseline whether or not something is waiting, and a
-          // profile the poll has not reached yet reads as the neutral dot rather
-          // than as a missing disc.
-          jsx(
-            'span',
-            {
-              'aria-hidden': 'true',
-              className: 'flex h-1.5 items-center justify-center',
-              children: jsx('span', { className: ROLLUP_DOT[rollup ? rollup.state : 'idle'] }, 'dot')
-            },
-            'light'
+            'face-wrap'
           )
         ]
       },
@@ -10276,7 +10329,60 @@ function AddProfilesDialog({ onClose, onToggle, open, profiles, section }) {
  *  settings button, that will open a modal. we will figure out what to put in the
  *  modal in the meantime". The one thing it carries is the build stamp, which used
  *  to sit over the list as a title and is the fact that proves which bytes run. */
-function SettingsDialog({ onClose, open, t }) {
+/** "New session → which profile?" — the SDK's dropdown has no submenu family, so
+ *  the list of profiles is a dialog. Same two clicks as a submenu, and it can show
+ *  the profile's own picture, which a menu row cannot. */
+function NewSessionDialog({ onClose, onPick, open, rows, t }) {
+  return jsx(Dialog, {
+    onOpenChange: value => {
+      if (!value) {
+        onClose()
+      }
+    },
+    open,
+    children: jsx(DialogContent, {
+      className: 'max-w-sm',
+      children: jsxs('div', {
+        className: 'grid gap-3',
+        children: [
+          jsxs(DialogHeader, {
+            children: [
+              jsx(DialogTitle, { className: 'text-sm', children: t('newSession') }),
+              jsx(DialogDescription, {
+                className: 'text-xs',
+                children: t('newSessionPick')
+              })
+            ]
+          }),
+          jsx('div', {
+            className: 'grid max-h-72 gap-0.5 overflow-y-auto',
+            children: (rows || []).map(row =>
+              jsxs(
+                RowButton,
+                {
+                  className:
+                    'flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-(--chrome-action-hover)',
+                  'data-new-session-profile': row.name,
+                  onClick: () => {
+                    onPick(row.name)
+                    onClose()
+                  },
+                  children: [
+                    jsx('div', { className: 'min-w-0 overflow-hidden', children: jsx(Avatar, { row }) }, 'avatar'),
+                    jsx('span', { className: 'min-w-0 flex-1 truncate text-xs', children: row.label || row.name }, 'label')
+                  ]
+                },
+                `pick-${row.name}`
+              )
+            )
+          })
+        ]
+      })
+    })
+  })
+}
+
+function SettingsDialog({ activity, onActivity, onClose, open, t }) {
   return jsx(Dialog, {
     onOpenChange: value => {
       if (!value) {
@@ -10296,6 +10402,49 @@ function SettingsDialog({ onClose, open, t }) {
                 className: 'text-xs',
                 children: t('settingsEmpty')
               })
+            ]
+          }),
+          // Activity was an axis on the filter button; it is a PREFERENCE about
+          // what this pane shows, so it lives here now (the user, 2026-12-01).
+          jsxs('div', {
+            className: 'grid gap-1',
+            children: [
+              jsx('p', {
+                className: 'text-[0.6875rem] font-semibold uppercase tracking-wider text-(--ui-text-quaternary)',
+                children: t('activityLabel')
+              }),
+              ...[
+                ['all', t('anyActivity')],
+                ['active', t('activeNow')],
+                ['recent', t('recentlyActive')],
+                ['older', t('older')]
+              ].map(([value, label]) =>
+                jsxs(
+                  'button',
+                  {
+                    'data-activity': value,
+                    'data-activity-active': activity === value ? 'true' : 'false',
+                    className: cn(
+                      'flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs hover:bg-(--chrome-action-hover)',
+                      activity === value && 'bg-(--chrome-action-hover)'
+                    ),
+                    onClick: () => onActivity(value),
+                    type: 'button',
+                    children: [
+                      jsx(
+                        'span',
+                        {
+                          className: 'w-3 shrink-0 text-(--ui-text-tertiary)',
+                          children: activity === value ? jsx(Codicon, { name: 'check' }) : null
+                        },
+                        'mark'
+                      ),
+                      jsx('span', { className: 'min-w-0 flex-1 truncate', children: label }, 'label')
+                    ]
+                  },
+                  `activity-${value}`
+                )
+              )
             ]
           }),
           jsx('p', {
@@ -10456,7 +10605,7 @@ function SelectBar({ armed, busy, count, onApropos, onArchive, onClear, onClose,
   })
 }
 
-function Toolbar({ onBell, onFiles, onJobs, onNewGroup, onScreen, onSettings, onView, rows, t, toasts, view = 'roster' }) {
+function Toolbar({ onBell, onFiles, onJobs, onNewBotGroup, onNewGroup, onNewSessionDialog, onScreen, onSettings, onView, rows, t, toasts, view = 'roster' }) {
   // The button flips between the two bodies, so its label and glyph are both
   // chosen by the view it goes TO. Named here, not inline, because the codicon
   // extractor reads the letters this object asks for — a quoted comparison
@@ -10464,212 +10613,177 @@ function Toolbar({ onBell, onFiles, onJobs, onNewGroup, onScreen, onSettings, on
   // cannot draw, and the suite would flag a bug that is not there.
   const toFlat = view !== 'list'
 
+  // Everything in this row is a CONTROL; there is no heading left, so the row is
+  // right-aligned and the buttons keep a fixed order (the user, 2026-12-01: "align
+  // the buttons to the right", "order should be settings, view, panel, +").
   return jsxs('div', {
-    className: 'flex min-w-0 items-center justify-between gap-2 px-2.5 pt-2.5 pb-1.5',
+    className: 'flex min-w-0 items-center justify-end gap-0.5 px-2.5 pt-2.5 pb-1.5',
     children: [
-      // No heading: the user, 2026-11-30 — "remove the text 'Personae... 3 sessions
-      // 2.4.1 live'". The tab already says Personae; the build stamp lives in the
-      // settings modal now, where a diagnostic belongs.
-      jsxs(
-        'div',
+      jsx(
+        Tip,
         {
-          // shrink-0: the glyph buttons are the row's whole affordance — the
-          // title beside them is what gives.
-          className: 'flex min-w-0 items-center gap-0.5',
+          label: toasts ? t('toastsOn') : t('toastsOff'),
+          children: jsx(Button, {
+            'aria-label': t('toasts'),
+            className: 'rounded-md text-(--ui-text-tertiary) hover:text-foreground',
+            onClick: onBell,
+            size: 'icon-xs',
+            variant: 'ghost',
+            children: jsx(Codicon, { name: toasts ? 'bell' : 'bell-slash' })
+          })
+        },
+        'bell'
+      ),
+      jsx(
+        Tip,
+        {
+          label: t('settings'),
+          children: jsx(Button, {
+            'aria-label': t('settings'),
+            className: 'rounded-md text-(--ui-text-tertiary) hover:text-foreground',
+            'data-settings': '',
+            onClick: onSettings,
+            size: 'icon-xs',
+            variant: 'ghost',
+            children: jsx(Codicon, { name: 'settings-gear' })
+          })
+        },
+        'settings'
+      ),
+      jsx(
+        Tip,
+        {
+          label: toFlat ? t('viewToList') : t('viewToRoster'),
+          children: jsx(Button, {
+            'aria-label': toFlat ? t('viewToList') : t('viewToRoster'),
+            className: 'rounded-md text-(--ui-text-tertiary) hover:text-foreground',
+            'data-view-switch': view,
+            onClick: onView,
+            size: 'icon-xs',
+            variant: 'ghost',
+            children: jsx(Codicon, { name: toFlat ? 'list-flat' : 'list-tree' })
+          })
+        },
+        'view-switch'
+      ),
+      jsxs(
+        DropdownMenu,
+        {
           children: [
-            // Settings: a modal with nothing in it YET — the user, 2026-11-30 asked
-            // for the door first ("we will figure out what to put in the modal in
-            // the meantime"). It holds the build stamp meanwhile, which is the one
-            // fact that must be checkable when a pane looks stale.
-            jsx(
-              Tip,
-              {
-                label: t('settings'),
+            jsx(Tip, {
+              label: t('panels'),
+              children: jsx(DropdownMenuTrigger, {
+                asChild: true,
                 children: jsx(Button, {
-                  'aria-label': t('settings'),
+                  'aria-label': t('panels'),
                   className: 'rounded-md text-(--ui-text-tertiary) hover:text-foreground',
-                  'data-settings': '',
-                  onClick: onSettings,
+                  'data-panels': '',
                   size: 'icon-xs',
                   variant: 'ghost',
-                  children: jsx(Codicon, { name: 'settings-gear' })
+                  children: jsx(Codicon, { name: 'layout-sidebar-right' })
                 })
-              },
-              'settings'
-            ),
-            jsx(
-              Tip,
-              {
-                label: toasts ? t('toastsOn') : t('toastsOff'),
-                children: jsx(Button, {
-                  'aria-label': t('toasts'),
-                  className: 'rounded-md text-(--ui-text-tertiary) hover:text-foreground',
-                  onClick: onBell,
-                  size: 'icon-xs',
-                  variant: 'ghost',
-                  children: jsx(Codicon, { name: toasts ? 'bell' : 'bell-slash' })
-                })
-              },
-              'bell'
-            ),
-            // The right-hand surfaces, grouped: ONE button, three doors. They
-            // have three different homes — the file browser is core's own view,
-            // the screen is this plugin's workspace pane, the cron list is the
-            // Scheduled jobs pane — and the user, 2026-11-30: "add a new button to
-            // group the file browser button, the bot screen button, and cron
-            // jobs". A place to look for them beats three glyphs to decode.
-            jsxs(
-              DropdownMenu,
-              {
-                children: [
-                  jsx(Tip, {
-                    label: t('panels'),
-                    children: jsx(DropdownMenuTrigger, {
-                      asChild: true,
-                      children: jsx(Button, {
-                        'aria-label': t('panels'),
-                        className: 'rounded-md text-(--ui-text-tertiary) hover:text-foreground',
-                        'data-panels': '',
-                        size: 'icon-xs',
-                        variant: 'ghost',
-                        children: jsx(Codicon, { name: 'layout-sidebar-right' })
-                      })
-                    })
-                  }),
-                  jsx(DropdownMenuContent, {
-                    align: 'end',
-                    children: [
-                      jsx(
-                        DropdownMenuItem,
-                        {
-                          onSelect: onFiles,
-                          children: [jsx(Codicon, { className: 'mr-1.5', name: 'files' }, 'glyph'), t('panelFiles')]
-                        },
-                        'panel-files'
-                      ),
-                      jsx(
-                        DropdownMenuItem,
-                        {
-                          disabled: !onScreen,
-                          onSelect: onScreen,
-                          children: [
-                            jsx(Codicon, { className: 'mr-1.5', name: 'device-desktop' }, 'glyph'),
-                            t('panelScreen')
-                          ]
-                        },
-                        'panel-screen'
-                      ),
-                      jsx(
-                        DropdownMenuItem,
-                        {
-                          onSelect: onJobs,
-                          children: [
-                            jsx(Codicon, { className: 'mr-1.5', name: 'server-process' }, 'glyph'),
-                            t('panelJobs')
-                          ]
-                        },
-                        'panel-jobs'
-                      )
-                    ]
-                  })
-                ]
-              },
-              'panels'
-            ),
-            // ONE + , two nouns: a session on a profile, or a group of profiles.
-            // the user, 2026-11-30: "the + button should group the options 'new
-            // session', 'new bot group'". It used to be two glyphs — a + and a
-            // folder+ — which made the user learn that the folder meant "group".
-            jsxs(
-              DropdownMenu,
-              {
-                children: [
-                  jsx(Tip, {
-                    label: t('newSession'),
-                    children: jsx(DropdownMenuTrigger, {
-                      asChild: true,
-                      children: jsx(Button, {
-                        'aria-label': t('newSession'),
-                        className: 'rounded-md text-(--ui-text-tertiary) hover:text-foreground',
-                        'data-new': '',
-                        size: 'icon-xs',
-                        variant: 'ghost',
-                        children: jsx(Codicon, { name: 'add' })
-                      })
-                    })
-                  }),
-                  jsx(DropdownMenuContent, {
-                    align: 'end',
-                    children: [
-                      ...rows.map(row =>
-                        jsxs(
-                          DropdownMenuItem,
-                          {
-                            // The sidebar's own per-profile "+" door: starts a
-                            // draft on that profile and spins its backend up in
-                            // the background.
-                            onSelect: () => newSession(row.name),
-                            children: [
-                              jsx(Codicon, { className: 'mr-1.5', name: 'hubot' }, 'glyph'),
-                              row.label
-                            ]
-                          },
-                          `new-${row.name}`
-                        )
-                      ),
-                      typeof onNewGroup === 'function'
-                        ? jsx(DropdownMenuSeparator, {}, 'sep-group')
-                        : null,
-                      typeof onNewGroup === 'function'
-                        ? jsx(
-                            DropdownMenuItem,
-                            {
-                              onSelect: onNewGroup,
-                              children: [
-                                jsx(Codicon, { className: 'mr-1.5', name: 'new-folder' }, 'glyph'),
-                                t('newBotGroup')
-                              ]
-                            },
-                            'new-group'
-                          )
-                        : null
-                    ]
-                  })
-                ]
-              },
-              'new-session'
-            ),
-            // The view switch sits LAST: the user, 2026-11-30: "put the view button
-            // on the far right side". It flips the BODY, so it belongs at the
-            // edge of the row, past the verbs that act on what is inside it.
-            jsx(
-              Tip,
-              {
-                label: toFlat ? t('viewToList') : t('viewToRoster'),
-                children: jsx(Button, {
-                  'aria-label': toFlat ? t('viewToList') : t('viewToRoster'),
-                  className: 'rounded-md text-(--ui-text-tertiary) hover:text-foreground',
-                  'data-view-switch': view,
-                  onClick: onView,
-                  size: 'icon-xs',
-                  variant: 'ghost',
-                  // list-tree: the roster's own shape (profiles with their
-                  // sessions under them). list-flat: everything on one line.
-                  children: jsx(Codicon, { name: toFlat ? 'list-flat' : 'list-tree' })
-                })
-              },
-              'view-switch'
-            )
+              })
+            }),
+            jsx(DropdownMenuContent, {
+              align: 'end',
+              children: [
+                jsx(
+                  DropdownMenuItem,
+                  { onSelect: onFiles, children: [jsx(Codicon, { className: 'mr-1.5', name: 'files' }, 'glyph'), t('panelFiles')] },
+                  'panel-files'
+                ),
+                jsx(
+                  DropdownMenuItem,
+                  {
+                    disabled: !onScreen,
+                    onSelect: onScreen,
+                    children: [jsx(Codicon, { className: 'mr-1.5', name: 'device-desktop' }, 'glyph'), t('panelScreen')]
+                  },
+                  'panel-screen'
+                ),
+                jsx(
+                  DropdownMenuItem,
+                  {
+                    onSelect: onJobs,
+                    children: [jsx(Codicon, { className: 'mr-1.5', name: 'server-process' }, 'glyph'), t('panelJobs')]
+                  },
+                  'panel-jobs'
+                )
+              ]
+            })
           ]
         },
-        'actions'
+        'panels'
+      ),
+      // ONE +, THREE nouns (the user, 2026-12-01): a session on a profile, a room
+      // where bots talk to each other, or a group of sessions.
+      jsxs(
+        DropdownMenu,
+        {
+          children: [
+            jsx(Tip, {
+              label: t('newSession'),
+              children: jsx(DropdownMenuTrigger, {
+                asChild: true,
+                children: jsx(Button, {
+                  'aria-label': t('newSession'),
+                  className: 'rounded-md text-(--ui-text-tertiary) hover:text-foreground',
+                  'data-new': '',
+                  size: 'icon-xs',
+                  variant: 'ghost',
+                  children: jsx(Codicon, { name: 'add' })
+                })
+              })
+            }),
+            jsx(DropdownMenuContent, {
+              align: 'end',
+              children: [
+                // The SDK has no submenu family, so "New session → list of
+                // profiles" is a DIALOG: one click opens the profile list, one
+                // more picks it. Same shape as the app's own "new chat" picker.
+                jsx(
+                  DropdownMenuItem,
+                  {
+                    disabled: !rows.length,
+                    onSelect: onNewSessionDialog,
+                    children: [jsx(Codicon, { className: 'mr-1.5', name: 'add' }, 'glyph'), t('newSession')]
+                  },
+                  'new-session'
+                ),
+                // A BOT GROUP is a room several bots talk in — the thing Bot Mode
+                // calls a group chat. This pane has no API to create one (see the
+                // release note), so the verb opens Bot Mode rather than pretending.
+                jsx(
+                  DropdownMenuItem,
+                  {
+                    onSelect: onNewBotGroup,
+                    children: [jsx(Codicon, { className: 'mr-1.5', name: 'comment-discussion' }, 'glyph'), t('newBotGroup')]
+                  },
+                  'new-bot-group'
+                ),
+                jsx(DropdownMenuSeparator, {}, 'sep-group'),
+                typeof onNewGroup === 'function'
+                  ? jsx(
+                      DropdownMenuItem,
+                      {
+                        onSelect: onNewGroup,
+                        children: [jsx(Codicon, { className: 'mr-1.5', name: 'new-folder' }, 'glyph'), t('newSessionGroup')]
+                      },
+                      'new-group'
+                    )
+                  : null
+              ]
+            })
+          ]
+        },
+        'new-session'
       )
     ]
   })
 }
 
-function FilterMenu({ activity, kind, onActivity, onKind, rows, t }) {
-  const count = (kind === 'all' ? 0 : 1) + (activity === 'all' ? 0 : 1)
+function FilterMenu({ kind, onKind, rows, t }) {
+  const count = kind === 'all' ? 0 : 1
 
   return jsxs(DropdownMenu, {
     children: [
@@ -10709,25 +10823,8 @@ function FilterMenu({ activity, kind, onActivity, onKind, rows, t }) {
               `kind:${value}`
             )
           ),
-          jsx(DropdownMenuSeparator, {}, 'sep-kind'),
-          ...[
-            ['all', t('anyActivity')],
-            ['active', t('activeNow')],
-            ['recent', t('recentlyActive')],
-            ['older', t('older')]
-          ].map(([value, label]) =>
-            jsxs(
-              DropdownMenuItem,
-              {
-                onSelect: () => onActivity(value),
-                children: [
-                  jsx('span', { className: 'min-w-0 flex-1', children: label }),
-                  activity === value ? jsx(Codicon, { name: 'check' }) : null
-                ]
-              },
-              `activity:${value}`
-            )
-          ),
+          // Activity moved to the settings modal (the user, 2026-12-01). Only the
+          // session axis is left: it is what this list is a list OF.
           // No profile axis here any more: the rail down the left edge IS the
           // profile filter (the user, 2026-12-01: "remove the profile list from the
           // filter button"). Two doors to one narrowing is one too many — and a
@@ -13678,6 +13775,7 @@ function MessengerPane() {
   const currentProfile = useValue(host.state.profile)
   // The settings modal's own state: nothing in it yet but the build stamp.
   const settingsOpen = useValue($settingsOpen)
+  const newSessionOpen = useValue($newSessionOpen)
   const model = useValue($sections)
   // The atom was written by every session drag and subscribed by nobody, so a
   // re-ordered list only appeared on the next poll. Subscribing is the fix.
@@ -14696,17 +14794,28 @@ function MessengerPane() {
         // its own menu. This was dropped when the flat list took over the
         // toolbar, which is why the roster lost the only way to make a group of
         // profiles (the user, 2026-11-13).
-        onNewGroup: isRoster
-          ? () => {
-              const id = createSection(nextSectionName())
+        // THREE nouns on the + (the user, 2026-12-01). A SESSION group is this
+        // pane's own document, so it is created here and named "Group #N" — the
+        // same made-then-rename shape the session groups have always had.
+        onNewGroup: () => {
+          const profile = currentProfile || 'default'
 
-              if (id) {
-                const section = ($sections.get().sections || []).find(entry => entry.id === id)
+          createSessionGroup(profile, nextGroupName(profile, false), [])
+        },
+        // "New session → which profile?" is a dialog (no submenu family in the SDK).
+        onNewSessionDialog: () => $newSessionOpen.set(true),
+        // A BOT GROUP is a room several bots talk in — Bot Mode's own object. This
+        // pane cannot create one (no SDK surface), so the verb opens Bot Mode
+        // rather than pretending to make one; see the release note.
+        onNewBotGroup: () => {
+          const run = ctxRef?.runAction
 
-                setEditing({ id, name: section?.name || '' })
-              }
-            }
-          : undefined,
+          if (typeof run === 'function') {
+            void run('nav.profiles')
+          }
+
+          host.notify?.('Bot groups are made in Bot Mode — opened Profiles for you.', 'Bot group')
+        },
         onBell: toggleToasts,
         onFiles: openCoreFiles,
         onSettings: () => $settingsOpen.set(true),
@@ -14721,7 +14830,20 @@ function MessengerPane() {
         toasts,
         view: isRoster ? 'roster' : 'list'
       }),
-      jsx(SettingsDialog, { onClose: () => $settingsOpen.set(false), open: settingsOpen, t }),
+      jsx(SettingsDialog, {
+        activity,
+        onActivity: setActivity,
+        onClose: () => $settingsOpen.set(false),
+        open: settingsOpen,
+        t
+      }),
+      jsx(NewSessionDialog, {
+        onClose: () => $newSessionOpen.set(false),
+        onPick: name => newSession(name),
+        open: newSessionOpen,
+        rows,
+        t
+      }),
       DND_TRACE
         ? jsx('div', {
             // Temporary instrument: `break-all` + inline overflow-wrap because a
@@ -14803,7 +14925,7 @@ function MessengerPane() {
             placeholder: t('searchPlaceholder'),
             value: queryInput
           }),
-          jsx(FilterMenu, { ...filters, onActivity: setActivity, onKind: setKind, rows, t })
+          jsx(FilterMenu, { kind, onKind: setKind, rows, t })
         ]
       }),
       searching && deep.isFetching
@@ -14934,6 +15056,9 @@ export default {
         panelScreen: 'Profile screen',
         panelJobs: 'Scheduled jobs',
         newBotGroup: 'New bot group',
+        newSessionGroup: 'New session group',
+        newSessionPick: 'Which profile should the new session belong to?',
+        activityLabel: 'Activity',
         filtered: 'Nothing matches',
         filteredHint: 'Loosen the search or the filters.',
         filters: 'Filter profiles',
@@ -15219,6 +15344,7 @@ export const __internals = {
   $listView,
   // ── the pane's view switch (Personae ⇄ Perso) ──
   $paneView,
+  $newSessionOpen,
   $profileOrder,
   $settingsOpen,
   normalizeProfileOrder,
