@@ -382,18 +382,17 @@ const actionsAt = markup.indexOf('data-settings')
 const bellAt = markup.indexOf('data-panels')
 
 check(
-  'the view button is the LAST control in the row — far right, past the verbs',
+  'the controls run settings → view → panels → + (Pedro, 2026-12-01)',
   // Order is pinned on the SOURCE, inside Toolbar: a portal renders its content
   // inline, so a markup index would compare a button with the items it opens.
   (() => {
     const src = readFileSync(new URL('./plugin.js', import.meta.url), 'utf8')
     const at = src.indexOf('function Toolbar(')
     const toolbar = src.slice(at, src.indexOf('\nfunction ', at + 10))
-    const keys = ["'settings'", "'bell'", "'panels'", "'new-session'", "'view-switch'"]
     const index = key => toolbar.lastIndexOf(key)
-    const viewAt = index("'view-switch'")
+    const order = ["'settings'", "'view-switch'", "'panels'", "'new-session'"].map(index)
 
-    return viewAt > 0 && keys.every(key => key === "'view-switch'" || viewAt > index(key))
+    return order.every((at, i) => at > 0 && (i === 0 || at > order[i - 1]))
   })(),
   `switch@${viewSwitchAt} panels@${bellAt} settings@${actionsAt}`
 )
@@ -746,15 +745,33 @@ check('a "+" starts a session with a profile', markup.includes('data-codicon="ad
 check('the filter menu is present', markup.includes('data-codicon="list-filter"'))
 check('the search field is present', markup.includes('data-slot="search-field"'))
 check('the search field is labelled', /data-slot="search-field"[^>]*placeholder="Search profiles and their sessions"/.test(markup))
+// SUPERSEDED IN PLACE (2.8.0): "+ → New session" is a DIALOG now (the SDK has no
+// submenu family) and the menu itself names three nouns.
 check(
-  'the "+" menu lists every visible profile',
-  (markup.match(/data-codicon="hubot"/g) || []).length === 2,
-  `hubot glyphs: ${(markup.match(/data-codicon="hubot"/g) || []).length}`
+  'the "+" menu names its three nouns — new session, bot group, session group',
+  (() => {
+    const menu = markup.slice(markup.indexOf('data-new=""'), markup.indexOf('data-new=""') + 3000)
+
+    // Labels render in English (the bundle is registered by `register`), so the
+    // check reads the words the user reads.
+    return menu.includes('New bot group') && menu.includes('New session group') && /New session/.test(menu)
+  })(),
+  markup.slice(markup.indexOf('data-new=""'), markup.indexOf('data-new=""') + 400)
 )
 check(
-  'the "+" items are the profile names, inside the menu',
-  /data-slot="dropdown-content"[\s\S]{0,500}Crabby[\s\S]{0,200}Zulu/.test(markup),
-  markup.match(/data-slot="dropdown-content"[\s\S]{0,500}/)?.[0]?.slice(0, 300)
+  '…and "New session" opens the profile list, every visible profile in it',
+  (() => {
+    __internals.$newSessionOpen.set(true)
+    const open = render()
+    __internals.$newSessionOpen.set(false)
+
+    return (
+      open.includes('data-new-session-profile="default"') &&
+      open.includes('data-new-session-profile="zulu"') &&
+      !render().includes('data-new-session-profile')
+    )
+  })(),
+  'the new-session dialog does not open, or does not close'
 )
 
 // ── 8. groups (P5) ─────────────────────────────────────────────────────────
@@ -1211,7 +1228,8 @@ check(
 )
 {
   const bands = [
-    'flex min-w-0 items-center justify-between gap-2 px-2.5 pt-2.5 pb-1.5',
+    // 2.8.0: the toolbar has no heading left, so its band is right-aligned.
+    'flex min-w-0 items-center justify-end gap-0.5 px-2.5 pt-2.5 pb-1.5',
     'flex min-w-0 items-center gap-1 px-2.5 pb-1.5'
   ]
   // The select bar only paints in select mode, so it is asserted on the source.
@@ -3496,11 +3514,12 @@ check(
     // harness seam (see the comment above createGroupHere), but nothing that
     // renders to the user may author a box.
     const pane = src.slice(src.indexOf('function MessengerPane'))
-    const calls = ['createSessionGroup(', 'createGroupNow(', 'createGroupHere(', 'renameSessionGroup(', 'deleteSessionGroup(']
+    // 2.8.0: creating a SESSION group is a user verb again ("New session group",
+    // Pedro 2026-12-01), so `createSessionGroup` may be called. What must stay
+    // impossible is authoring a BOX — a project's membership is the desktop's.
+    const calls = ['createGroupNow(', 'createGroupHere(', 'renameSessionGroup(', 'deleteSessionGroup(']
       .filter(name => pane.includes(name))
-    // …and no menu may offer the verb, whatever the store can do.
-    const verbs = ['New session group', 'Delete group', 'Move to group']
-      .filter(label => pane.includes(label))
+    const verbs = ['Delete group', 'Move to group'].filter(label => pane.includes(label))
 
     return calls.length === 0 && verbs.length === 0
   })(),
@@ -10205,6 +10224,89 @@ check(
     'the rail’s group head is not wired to the section store'
   )
 }
+
+// ── 2.8.0: the toolbar's shape, the dot, the empty boxes, the drag ──────────
+
+check(
+  'activity is a SETTING now, not a filter axis — and it changes the list',
+  (() => {
+    const src = readFileSync(new URL('./plugin.js', import.meta.url), 'utf8')
+    const filter = src.slice(src.indexOf('function FilterMenu('), src.indexOf('\nfunction ', src.indexOf('function FilterMenu(') + 10))
+
+    __internals.$settingsOpen.set(true)
+    const open = render()
+    __internals.$settingsOpen.set(false)
+
+    return (
+      !filter.includes("t('anyActivity')") &&
+      open.includes('data-activity="recent"') &&
+      open.includes('data-activity-active=')
+    )
+  })(),
+  'activity is still in the filter menu, or missing from the modal'
+)
+check(
+  'a project with no sessions draws no box — an empty box is not a group',
+  (() => {
+    const derived = __internals.deriveProjectGroups({
+      migrated: true,
+      sessions: [{ id: 'a1' }],
+      slice: { collapsed: [], groups: [], members: {}, order: [] },
+      tree: {
+        projects: [
+          { id: 'p-empty', label: 'Empty', path: '/tmp/e', sessionIds: [] },
+          { id: 'p-full', label: 'Full', path: '/tmp/f', sessionIds: ['a1'] }
+        ]
+      }
+    })
+
+    return derived.groups.map(group => group.id).join(',') === 'p-full'
+  })(),
+  JSON.stringify(__internals.deriveProjectGroups({
+    migrated: true,
+    sessions: [{ id: 'a1' }],
+    slice: { collapsed: [], groups: [], members: {}, order: [] },
+    tree: { projects: [
+      { id: 'p-empty', label: 'Empty', path: '/tmp/e', sessionIds: [] },
+      { id: 'p-full', label: 'Full', path: '/tmp/f', sessionIds: ['a1'] }
+    ] }
+  })?.groups)
+)
+check(
+  'the rail draws its light ON the picture, top right',
+  (() => {
+    const rail = markup.slice(markup.indexOf('data-profile-rail'), markup.indexOf('data-profile-rail') + 3000)
+
+    return /data-rail-dot="[a-z-]+"/.test(rail) && rail.includes('-top-0.5') && rail.includes('-right-0.5')
+  })(),
+  'the dot is still in its own cell'
+)
+check(
+  'a press that became a DRAG never also filters',
+  (() => {
+    const src = readFileSync(new URL('./plugin.js', import.meta.url), 'utf8')
+    const rail = src.slice(src.indexOf('function ProfileRail('), src.indexOf('\nfunction ', src.indexOf('function ProfileRail(') + 10))
+
+    return rail.includes('draggedRef') && /if \(draggedRef\.current\) \{[\s\S]{0,120}?return/.test(rail)
+  })(),
+  'the drag still fires the disc click'
+)
+check(
+  'the drag reads the gesture through REFS, not a render behind',
+  (() => {
+    const src = readFileSync(new URL('./plugin.js', import.meta.url), 'utf8')
+
+    return src.includes("const heldRef = useRef('')") && src.includes('const overRef = useRef(null)') && src.includes('onPointerUp: () => {\n                const name = heldRef.current')
+  })()
+)
+check(
+  'the + offers a SESSION group too, and it is made in this pane',
+  (() => {
+    const src = readFileSync(new URL('./plugin.js', import.meta.url), 'utf8')
+
+    return src.includes('New session group') && /onNewGroup: \(\) => \{[\s\S]{0,160}?createSessionGroup\(profile, nextGroupName/.test(src)
+  })()
+)
 
 const failedNow = results.filter(r => !r.ok)
 

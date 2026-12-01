@@ -320,6 +320,11 @@ for this window). A right-click on a disc opens the profile menu — new session
 profile, open newest session, and **Move up** / **Move down** for the same re-order
 without a drag. The filter button no longer lists profiles: the rail is that door.
 
+The toolbar's order is **settings, view, panels, +**, right-aligned; **activity** is a
+setting inside the gear's modal, and the filter button keeps only the session axis. The
+**+** offers three nouns: *New session* (opens the profile list), *New bot group* (a room
+Bot Mode owns — see below) and *New session group*.
+
 **Groups fold like Discord.** A profile group appears in the rail as a folder head with
 its member count; click the head to fold it open or shut, and its profiles appear under
 it. Dropping a held disc **on a group head files that profile into the group** — the same
