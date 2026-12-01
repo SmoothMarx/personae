@@ -481,7 +481,7 @@ const AVATAR_ROW_SIZE = 17
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.12.1'
+const BUILD = '2.12.2'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 14
@@ -505,6 +505,48 @@ function isBotChatSession(session) {
   // Prefix, not equality: Bot Mode also leaves `Bot Chat (retired …)` behind when a
   // canonical chat is re-minted, and that row is still the bot's own history.
   return String(session?.title || '').trim().startsWith(BOT_CHAT_TITLE)
+}
+
+/**
+ * A bot's canonical DM, fetched through the ONLY door that returns hidden rows:
+ * `session.list` honours `include_hidden` just when an exact `title` is given
+ * (gateway/platforms/api_server.py: "a blanket hidden listing stays off this client
+ * surface"). So the probe names the title. Cached per profile — a 5s poll must not
+ * re-read thirty stores for a row that changes when a bot is talked to.
+ */
+const RAIL_MAKE_WAY = 10
+const BOT_CHAT_TTL_MS = 60000
+const botChatCache = new Map()
+
+async function fetchBotChat(profile) {
+  const hit = botChatCache.get(profile)
+
+  if (hit && Date.now() - hit.at < BOT_CHAT_TTL_MS) {
+    return hit.row
+  }
+
+  let row = null
+
+  try {
+    const res = await host.request('session.list', {
+      include_hidden: true,
+      limit: 1,
+      profile,
+      title: BOT_CHAT_TITLE
+    })
+
+    const rows = Array.isArray(res?.sessions) ? res.sessions : []
+
+    row = rows.find(entry => isBotChatSession(entry)) || null
+  } catch {
+    // A backend that refuses the probe is not a reason to lose the page it already
+    // returned: no bot chat is what the list showed before this ever existed.
+    row = null
+  }
+
+  botChatCache.set(profile, { at: Date.now(), row })
+
+  return row
 }
 
 /** The rows a listing may show: conversations, and bot chats even while hidden. */
@@ -6477,12 +6519,19 @@ async function resolvedMemberRows(profile, ids) {
 async function listProfileSessions(profile, pageSize = SESSIONS_PER_PROFILE) {
   const wanted = wantedSessionIds(profile)
   const page = async limit => {
-    // `include_hidden` is in `session.list`'s whitelist and Bot Mode's DM rows are
-    // born hidden; without it a bot with only a Bot Chat reads as silent.
     const res = await host.request('session.list', { include_hidden: true, limit, profile })
     const raw = Array.isArray(res?.sessions) ? res.sessions : []
+    const rows = listedSessionRows(raw)
 
-    return { count: raw.length, sessions: listedSessionRows(raw) }
+    // Bot Mode's DM is born hidden, and a listing cannot ask for hidden rows in bulk —
+    // so it is asked for BY TITLE and merged in. Without this a bot whose newest
+    // activity was a Bot Chat reads as silent (Pedro, 2026-12-01, bill-burr).
+    const botChat = await fetchBotChat(profile)
+    const merged = botChat && !rows.some(entry => String(entry.id) === String(botChat.id))
+      ? [...rows, botChat]
+      : rows
+
+    return { count: raw.length, sessions: listedSessionRows(merged) }
   }
 
   let limit = Math.max(SESSIONS_PER_PROFILE, Number(pageSize) || SESSIONS_PER_PROFILE)
@@ -8886,13 +8935,37 @@ function ProfileRail({
             const { row } = block
             const rollup = dots?.[row.name] || null
 
+            // The rail MAKES WAY while a drag is over it: the disc the pointer names
+            // as the insertion point drops by a gap and draws the bar above itself, so
+            // everything below shifts and the landing place is visible before the drop
+            // (Pedro, 2026-12-01: "the other profiles should make way ... to show the
+            // user where it's going to be placed").
+            const makeWay = Boolean(held) && String(over?.before || '') === String(row.name)
+
             return [
-              disc(
-                row.name,
-                jsx(Avatar, { row, size: RAIL_FACE }, 'avatar'),
-                rollup,
-                railTitle(row.label || row.name, rollup, t),
-                row
+              jsx(
+                'div',
+                {
+                  'aria-hidden': makeWay ? 'true' : undefined,
+                  className: 'relative w-full shrink-0',
+                  style: makeWay ? { marginTop: RAIL_MAKE_WAY } : undefined,
+                  children: [
+                    makeWay
+                      ? jsx('span', {
+                          'data-rail-gap': '',
+                          className: 'pointer-events-none absolute -top-1 left-1 h-0.5 w-4 rounded-full bg-(--ui-accent)'
+                        }, 'bar')
+                      : null,
+                    disc(
+                      row.name,
+                      jsx(Avatar, { row, size: RAIL_FACE }, 'avatar'),
+                      rollup,
+                      railTitle(row.label || row.name, rollup, t),
+                      row
+                    )
+                  ]
+                },
+                `slot-${row.name}`
               )
             ]
           }

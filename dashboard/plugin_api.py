@@ -73,7 +73,7 @@ async def health() -> Dict[str, Any]:
     return {
         "ok": True,
         "plugin": "personae",
-        "version": "2.12.1",
+        "version": "2.12.2",
         "readOnly": False,
         "resolve": True,
         "state": True,

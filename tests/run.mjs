@@ -7162,12 +7162,15 @@ const lzCallsBefore = h.requests.filter(row => row.method === 'session.list' && 
 
 await __internals.listProfileSessions('lz')
 
+// 2.12.2: the page is no longer the ONLY call — a bot's hidden DM is probed by
+// title (the one door that returns hidden rows). The PAGE is still asked once and
+// still never widened to the cap.
 const lzCalls = h.requests
-  .filter(row => row.method === 'session.list' && row.params?.profile === 'lz')
+  .filter(row => row.method === 'session.list' && row.params?.profile === 'lz' && !row.params?.title)
   .slice(lzCallsBefore)
 
 check(
-  'a page that carries the child is asked for ONCE — never widened to the cap',
+  'the page is asked for once, at the page size — the DM probe is a separate call',
   lzCalls.length === 1 && lzCalls[0].params.limit === __internals.SESSIONS_PER_PROFILE,
   lzCalls.map(call => call.params.limit).join(' → ')
 )
@@ -10543,6 +10546,36 @@ check(
 
     return /onDragStart,/.test(row) && /jsx\(SessionRow|SessionRow,/.test(row)
   })()
+)
+
+// ── 2.12.2: the rail makes way, and the bot's DM is fetched by title ────────
+
+check(
+  'a rail drag opens a GAP at the insertion point, so the others make way',
+  (() => {
+    const src = readFileSync(new URL('./plugin.js', import.meta.url), 'utf8')
+
+    return (
+      /const makeWay = Boolean\(held\) && String\(over\?\.before/.test(src) &&
+      /style: makeWay \? \{ marginTop: RAIL_MAKE_WAY \}/.test(src) &&
+      src.includes("'data-rail-gap'")
+    )
+  })()
+)
+
+const botChatCallsBefore = h.requests.filter(row => row.method === 'session.list' && row.params?.title).length
+
+await __internals.listProfileSessions('bb')
+
+const botChatCalls = h.requests.filter(row => row.method === 'session.list' && row.params?.title).slice(botChatCallsBefore)
+
+check(
+  "the bot's hidden DM is asked for BY TITLE — the only door that returns hidden rows",
+  botChatCalls.length >= 1 &&
+    botChatCalls[0].params.title === 'Bot Chat' &&
+    botChatCalls[0].params.include_hidden === true &&
+    botChatCalls[0].params.profile === 'bb',
+  JSON.stringify(botChatCalls[0]?.params || null)
 )
 
 const failedNow = results.filter(r => !r.ok)
