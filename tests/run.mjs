@@ -10551,16 +10551,31 @@ check(
 // ── 2.12.2: the rail makes way, and the bot's DM is fetched by title ────────
 
 check(
-  'a rail drag opens a GAP (no marker line) that SLIDES the others into place',
+  'a rail drag opens a GAP that SLIDES, split across both neighbours',
   (() => {
     const src = readFileSync(new URL('./plugin.js', import.meta.url), 'utf8')
 
     return (
       /const makeWay = Boolean\(held\) && String\(gapBeforeName/.test(src) &&
-      /marginTop: makeWay \? RAIL_MAKE_WAY : 0/.test(src) &&
-      src.includes("transition: 'margin-top 150ms ease-out'") &&
+      // half the gap as margin below the pointer, the other half as lift above it
+      /marginTop: makeWay \? gapHalf : 0/.test(src) &&
+      /transform: lift \? `translateY\(-\$\{gapHalf\}px\)`/.test(src) &&
+      src.includes("'margin-top 150ms ease-out, transform 150ms ease-out'") &&
       // the marker line is gone on purpose: the gap itself says where it lands
       !src.includes("'data-rail-gap'")
+    )
+  })()
+)
+check(
+  'the session list makes way with the same animated gap (no insertion bar)',
+  (() => {
+    const src = readFileSync(new URL('./plugin.js', import.meta.url), 'utf8')
+
+    return (
+      /marginTop: dropTarget && dropSide === 'before' \? SESSION_MAKE_WAY : 0/.test(src) &&
+      /marginBottom: dropTarget && dropSide === 'after' \? SESSION_MAKE_WAY : 0/.test(src) &&
+      src.includes("transition: 'margin 150ms ease-out'") &&
+      !/inset 0 \$\{dropSide === 'before'/.test(src)
     )
   })()
 )
