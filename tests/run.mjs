@@ -10523,6 +10523,28 @@ check(
   })()
 )
 
+// ── 2.12.1: the flat list's rows are draggable again ────────────────────────
+
+check(
+  'a row of the flat list carries the drag marker (the gesture is back)',
+  (() => {
+    __internals.$paneView.set('list')
+    const flat = renderToStaticMarkup(pane.render())
+
+    return flat.includes('data-item-drag="session"')
+  })(),
+  'no row in the flat list is draggable'
+)
+check(
+  '…and the row hands the pane its arm handler, so the drag can start',
+  (() => {
+    const src = readFileSync(new URL('./plugin.js', import.meta.url), 'utf8')
+    const row = src.slice(src.indexOf('function PersoRow('), src.indexOf('\nfunction ', src.indexOf('function PersoRow(') + 10))
+
+    return /onDragStart,/.test(row) && /jsx\(SessionRow|SessionRow,/.test(row)
+  })()
+)
+
 const failedNow = results.filter(r => !r.ok)
 
 console.log(`\n${results.length - failedNow.length}/${results.length} passed`)

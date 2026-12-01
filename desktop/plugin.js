@@ -481,7 +481,7 @@ const AVATAR_ROW_SIZE = 17
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.12.0'
+const BUILD = '2.12.1'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 14
@@ -8410,22 +8410,29 @@ function BucketDivider({ bucket, count, inside, t }) {
   )
 }
 
-/** One session row of the flat list: the roster's own SessionRow, carrying the
- *  two things a cross-profile list cannot infer from the session — the profile's
- *  picture and its name.
+/**
+ * One session row of the flat list: the roster's own SessionRow, carrying the two
+ * things a cross-profile list cannot infer from the session — the profile's picture
+ * and its name.
  *
- *  No `onDragStart`: a session dragged across profiles would file an id into a
- *  group it does not belong to, and in a flat list every row's neighbour may be
- *  another profile's. The menu's "Move to group ▸" is the same verb, scoped to
- *  the session's own profile, and it cannot silently fail. */
+ * 2.12.1: rows are draggable again. They were made inert on purpose ("a session
+ * dragged across profiles would file an id into a group it does not belong to") — a
+ * real risk, solved at the DROP instead of by removing the gesture: `commitDrop`
+ * refuses a session whose source profile differs from the box's, so a drag across
+ * profiles is a no-op while a drag inside one profile works (the user, 2026-12-01:
+ * "drag and drop sessions seems to be missing. re-add it.").
+ */
 function PersoRow({
   aproposGroup,
   byProfile,
+  drag,
+  dropAt,
   groupId,
   groupState,
   handlers,
   hideProfile,
   nowMs,
+  onDragStart,
   profile,
   profileRow,
   session
@@ -8457,6 +8464,11 @@ function PersoRow({
       // Opening a row is the act of reading it: record the moment, and tell the
       // app's own unread store (the SDK's documented door for exactly this) so
       // the dot and the divider cannot disagree.
+      // The drag rides on the row's own pointerdown (SessionRow arms it); the pane's
+      // window listeners own the gesture once it has started.
+      drag,
+      dropAt,
+      onDragStart,
       onOpen: () => handlers.onOpenRow?.(profile, session, byProfile?.[String(profile)]),
       onMoveGroup: payload => handlers.onMoveGroup(profile, payload),
       onHideUpTo: handlers.onHideUpTo,
@@ -9185,11 +9197,14 @@ function PersoList({
                         jsx(PersoRow, {
                           aproposGroup: block.apropos === true,
                           byProfile,
+                          drag,
+                          dropAt,
                           groupId: block.id,
                           groupState,
                           handlers,
                           hideProfile: !spanning,
                           nowMs,
+                          onDragStart,
                           profile: item.profile,
                           profileRow: profileRows?.[item.profile],
                           session
