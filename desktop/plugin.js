@@ -481,7 +481,7 @@ const AVATAR_ROW_SIZE = 17
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.12.4'
+const BUILD = '2.12.5'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 14
@@ -515,6 +515,8 @@ function isBotChatSession(session) {
  * re-read thirty stores for a row that changes when a bot is talked to.
  */
 const RAIL_MAKE_WAY = 18
+/** The room a dragged SESSION makes for itself in the list, in px. */
+const SESSION_MAKE_WAY = 12
 const BOT_CHAT_TTL_MS = 60000
 const botChatCache = new Map()
 
@@ -7208,13 +7210,24 @@ function SessionRow({
           'data-focused': isFocused ? 'true' : undefined,
           'data-item-drag': selecting || !onDragStart ? undefined : 'session',
           className: 'flex min-w-0 items-center',
-          style: isFocused
-            ? {
-                borderRadius: 8,
-                boxShadow:
-                  '0 0 0 1.5px var(--ui-accent), 0 0 18px -4px color-mix(in srgb, var(--ui-accent) 70%, transparent)'
-              }
-            : undefined,
+          // THE SAME GESTURE AS THE RAIL (the user, 2026-12-01: "apply this type of drag
+          // and drop to the sessions list"): the rows make way by a margin that
+          // transitions, so the list slides instead of snapping. `margin-top` opens the
+          // slot when the row is the drop target's "before"; `margin-bottom` when the
+          // pointer is below its middle. An insertion BAR was used here before, which
+          // is why nothing ever made room — the bar cost no layout at all.
+          style: {
+            ...(isFocused
+              ? {
+                  borderRadius: 8,
+                  boxShadow:
+                    '0 0 0 1.5px var(--ui-accent), 0 0 18px -4px color-mix(in srgb, var(--ui-accent) 70%, transparent)'
+                }
+              : {}),
+            marginBottom: dropTarget && dropSide === 'after' ? SESSION_MAKE_WAY : 0,
+            marginTop: dropTarget && dropSide === 'before' ? SESSION_MAKE_WAY : 0,
+            transition: 'margin 150ms ease-out'
+          },
           // the reviewer’s item-first drag: hold the row and move. In select mode the
           // press is a TICK, so the gesture is off entirely there.
           onPointerDown: event => {
@@ -7255,9 +7268,8 @@ function SessionRow({
           // every row below would shift — the "whole list moves" the user was
           // describing. `--ui-accent` is the token this pane already uses.
           style: {
-            boxShadow: dropTarget
-              ? `inset 0 ${dropSide === 'before' ? '' : '-'}2px 0 0 var(--ui-accent)`
-              : undefined,
+            // No insertion bar: the row above (or below) now OPENS A GAP instead.
+            boxShadow: undefined,
             // Height, explicitly: the row was ~30px (16px line + 7/7 padding).
             // Two lines at 16 + 15 plus 4/4 puts it at ~39px — the 30% the user
             // asked for, and it is a `style` because 4px of padding has no
@@ -8923,6 +8935,13 @@ function ProfileRail({
   }
 
   const gapBeforeName = railGapBefore({ held, order: visibleNames, over })
+  // The gap is split across BOTH sides of the pointer (the user, 2026-12-01: "would it
+  // be possible to animate the top and bottom unselected profiles"): the disc below
+  // takes half as margin, the disc above lifts by the other half. Above cannot move
+  // by margin — that would need negative space at the top of the scroll column — so
+  // it lifts by transform, which costs no layout.
+  const gapHalf = RAIL_MAKE_WAY / 2
+  const liftName = gapBeforeName ? visibleNames[visibleNames.indexOf(gapBeforeName) - 1] || null : null
 
   return jsx(
     'div',
@@ -8969,6 +8988,7 @@ function ProfileRail({
             // 2026-12-01: "the other profiles should make way ... to show the user where
             // it's going to be placed").
             const makeWay = Boolean(held) && String(gapBeforeName || '') === String(row.name)
+            const lift = Boolean(held) && String(liftName || '') === String(row.name)
 
             return [
               jsx(
@@ -8982,7 +9002,11 @@ function ProfileRail({
                   className: 'relative w-full shrink-0',
                   // Inline, not a Tailwind utility: an arbitrary property class is not
                   // compiled by the app's stylesheet, so it would animate nothing.
-                  style: { marginTop: makeWay ? RAIL_MAKE_WAY : 0, transition: 'margin-top 150ms ease-out' },
+                  style: {
+                    marginTop: makeWay ? gapHalf : 0,
+                    transform: lift ? `translateY(-${gapHalf}px)` : undefined,
+                    transition: 'margin-top 150ms ease-out, transform 150ms ease-out'
+                  },
                   children: [
                     disc(
                       row.name,
