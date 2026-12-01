@@ -29,7 +29,7 @@ Right now, it is a plugin for the **Hermes Desktop** app.
 | 🔍 **Search & filter** | Profiles *and* sessions, server-side; filter by activity, kind, or a profile set |
 | 🖱️ **Right-click menus** | Profile, session, group heading — the same verbs in each |
 | 🖱️ **Profile-aware clicks** | A session under another profile moves the app there, and the tab strip follows |
-| ✅ **Multi-select** | Tick a set, then archive, delete, or Apropos them in one go |
+| ✅ **Multi-select** | Right-click a row to start a batch, then archive, delete, or Apropos the set in one go |
 | 🔀 **Two views, one button** | The roster — a row per profile, its sessions under it — or **Perso**, every profile's sessions in one activity-ordered list. The button beside multi-select flips between them, and the pane remembers which you chose |
 | 🎚️ **Profile rail** | In Perso, the avatar column down the left edge is a filter: press a profile and the list narrows to its sessions, "All" on top gives every profile back. Each disc carries that profile's own status light |
 | 🗂️ **Profile groups** | Named sections shared with the Bots pane; an empty one explains how to fill it |
@@ -311,13 +311,15 @@ app's RPC surface cannot read).
 
 ## ✅ Multi-select
 
-Tick several sessions and act once: **archive**, **close**, **delete**, or **Apropos** them
-into a single topic group. The selection bar shows what's ticked; the verbs do the rest.
+**A right-click is the door** — there is no selection button to hunt for. Right-click a
+profile or a session and it is ticked, with the batch bar already under the toolbar; tick
+more rows, then **archive**, **close**, **delete** or **Apropos** them once. Unticking the
+last row leaves the mode.
 
 It works in the drill-downs too — **View all**, **View Archived**, **View hidden** and
-**View matches** — each of which carries its own filter box and tick toggle as well. A batch
-always resolves against the rows **on screen**, local filter included, so a verb can never
-reach something you cannot see.
+**View matches** — each of which carries its own filter box. A batch always resolves
+against the rows **on screen**, local filter included, so a verb can never reach something
+you cannot see.
 
 ---
 

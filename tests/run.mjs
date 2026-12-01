@@ -374,13 +374,33 @@ check(
 // control rather than a decoration: it is drawn in BOTH bodies, it names the
 // view it goes TO, it sits against the select toggle, and a press persists.
 
+// SUPERSEDED IN PLACE (2.5.0): the select toggle is GONE — the user, 2026-11-30:
+// "let's remove the multiselect button ... right-click ... automatically goes into
+// multiselect". The view button moved to the far right of the row instead.
 const viewSwitchAt = markup.indexOf('data-view-switch')
-const selectAt = markup.indexOf('aria-label="Select sessions"')
+const actionsAt = markup.indexOf('data-settings')
+const bellAt = markup.indexOf('data-panels')
 
 check(
-  'the view button is drawn in the flat list, beside the select toggle',
-  viewSwitchAt > 0 && selectAt > 0 && viewSwitchAt < selectAt,
-  `switch@${viewSwitchAt} select@${selectAt}`
+  'the view button is the LAST control in the row — far right, past the verbs',
+  // Order is pinned on the SOURCE, inside Toolbar: a portal renders its content
+  // inline, so a markup index would compare a button with the items it opens.
+  (() => {
+    const src = readFileSync(new URL('./plugin.js', import.meta.url), 'utf8')
+    const at = src.indexOf('function Toolbar(')
+    const toolbar = src.slice(at, src.indexOf('\nfunction ', at + 10))
+    const keys = ["'settings'", "'bell'", "'panels'", "'new-session'", "'view-switch'"]
+    const index = key => toolbar.lastIndexOf(key)
+    const viewAt = index("'view-switch'")
+
+    return viewAt > 0 && keys.every(key => key === "'view-switch'" || viewAt > index(key))
+  })(),
+  `switch@${viewSwitchAt} panels@${bellAt} settings@${actionsAt}`
+)
+check(
+  '…and the select toggle it used to sit next to is gone',
+  !markup.includes('aria-label="Select sessions"') && !markup.includes('data-select-toggle'),
+  'a multiselect button survived'
 )
 check(
   '…and in the roster, which is the body it switches away from',
@@ -6268,8 +6288,10 @@ if (process.env.DUMP_GROUPS) {
   const srStart = SRC7.indexOf('function SessionRow({')
   const srProps = SRC7.slice(srStart, SRC7.indexOf('}) {', srStart))
   check('SessionRow declares the prop its body renders on', srProps.includes('onRightClickSelect'))
-  check('…and the pane feeds it (right-click selects)',
-    /onRightClickSelect: key => setSelectedKeys\(keys => clickSelect\(keys, key\)\)/.test(SRC7))
+  // SUPERSEDED IN PLACE (2.5.0): a right-click now also ENTERS select mode — the
+  // checkbox toggle is gone, so this press is the only door into a batch.
+  check('…and the pane feeds it, entering select mode on the same press',
+    /onRightClickSelect: key => \{[\s\S]{0,400}?setSelecting\(true\)[\s\S]{0,200}?clickSelect\(keys, key\)/.test(SRC7))
   const prStart = SRC7.indexOf('function ProfileRow({')
   const prProps = SRC7.slice(prStart, SRC7.indexOf('}) {', prStart))
   check('ProfileRow declares it too, so it can forward it', prProps.includes('onRightClickSelect'))
@@ -7941,7 +7963,9 @@ check(
 )
 check('it names the needle and the profile it belongs to', /View matches[\s\S]{0,120}?personae/.test(markup))
 check('it carries its own filter box', /aria-label="Filter this list"/.test(markup))
-check('and its own select toggle', /aria-label="Select sessions"/.test(markup))
+// SUPERSEDED IN PLACE (2.5.0): no select toggle anywhere. A right-click enters
+// select mode, and the drill-down draws the same rows (so the same door).
+check('and no select toggle of its own — a right-click is the door', !/aria-label="Select sessions"/.test(markup))
 check('the roster is not drawn behind it', !markup.includes('data-profile='))
 check(
   'the query is PINNED, so clearing the search box cannot empty this screen',
@@ -7963,8 +7987,11 @@ __internals.$listView.set({ kind: 'archived', profile: 'zulu' })
 markup = render()
 
 check(
-  'View Archived can MULTISELECT (The reviewer, 2026-10-16)',
-  /aria-label="Select sessions"/.test(markup) && markup.includes('data-list-view="archived"')
+  // SUPERSEDED IN PLACE (2.5.0): the toggle is gone from this list too — the
+  // reviewer's requirement (archived rows can be batched) is met by the
+  // right-click, which the rows here share with every other list.
+  'View Archived can MULTISELECT by right-click, with no toggle',
+  !/aria-label="Select sessions"/.test(markup) && markup.includes('data-list-view="archived"')
 )
 check('View Archived can filter its own list', /aria-label="Filter this list"/.test(markup))
 check(
@@ -8650,9 +8677,14 @@ h.rest.byProfile = {}
   const at = src.indexOf('function Toolbar(')
   const toolbar = src.slice(at, src.indexOf('\nfunction ', at + 10))
 
+  // SUPERSEDED IN PLACE (2.5.0): the Files glyph is no longer its own button —
+  // it is the first door of the Panels menu (the user, 2026-11-30: group the file
+  // browser, the bot screen and cron jobs behind one button), still wired to the
+  // same bridge action.
   check(
-    'the toolbar carries the Files button, wired to the bridge',
-    toolbar.includes('onClick: onFiles') &&
+    'the Panels menu carries the file browser, wired to the bridge',
+    toolbar.includes('data-panels') &&
+      toolbar.includes('onSelect: onFiles') &&
       toolbar.includes("name: 'files'"),
     toolbar.slice(0, 300)
   )
@@ -9214,10 +9246,13 @@ h.rest.byProfile = {}
     !renderRoster().includes('data-profile-rail'),
     'a filter rail was drawn over the roster, where profiles are already rows'
   )
+  // SUPERSEDED IN PLACE (2.5.0): the count line is gone (the user, 2026-11-30:
+  // "remove the text 'Personae... 3 sessions 2.4.1 live'"). What remains to prove
+  // is the LIST, not the label that summarised it.
   check(
-    'the toolbar counts every profile’s sessions before a disc is pressed',
-    flatMarkup.includes('2 sessions ·'),
-    (flatMarkup.match(/\d+ sessions ·[^<]*/) || [''])[0]
+    'the flat list draws every profile’s sessions before a disc is pressed',
+    drawnIds(flatMarkup).length > 1,
+    drawnIds(flatMarkup).join(',')
   )
 
   // The light under a disc is the roster's OWN aggregate (`$profileDots`), so a
@@ -9255,9 +9290,9 @@ h.rest.byProfile = {}
   const filteredMarkup = render()
 
   check(
-    'pressing a disc narrows the list to that profile — and the count with it',
-    drawnIds(filteredMarkup).join(',') === 'z-1' && filteredMarkup.includes('1 sessions ·'),
-    `${drawnIds(filteredMarkup).join(',')} / ${(filteredMarkup.match(/\d+ sessions ·/) || [''])[0]}`
+    'pressing a disc narrows the list to that profile',
+    drawnIds(filteredMarkup).join(',') === 'z-1',
+    drawnIds(filteredMarkup).join(',')
   )
   check(
     '…the disc it pressed is the one drawn as on',
@@ -9892,6 +9927,63 @@ check(
     return first === true && afterFirst === 1 && second === false && afterSecond === 1
   })(),
   'a steady poll is rewriting the shared document'
+)
+
+// ── 2.5.0: the toolbar's shape ──────────────────────────────────────────────
+// the user, 2026-11-30, four bullets in one message: no multiselect button (a
+// right-click is the door), the view button far right, one + that names its two
+// nouns, one button for the right-hand surfaces — plus a settings modal that
+// exists before its contents do.
+
+check(
+  'a right-click is the ONLY way into a batch — no toggle to hunt for',
+  (() => {
+    const src = readFileSync(new URL('./plugin.js', import.meta.url), 'utf8')
+
+    return (
+      !src.includes('select-toggle') &&
+      !src.includes("aria-label': t('select')") &&
+      !src.includes("'view-select'")
+    )
+  })()
+)
+check(
+  'the + names both nouns: a session, and a group of profiles',
+  // The harness stub returns the i18n KEY, so the label reads `newBotGroup`.
+  // The roster is the body that has profile rows — Perso has no "new profile
+  // group" verb, so the menu there is sessions only (asserted below).
+  // The roster is the body that has profile rows — Perso has no "new profile
+  // group" verb, so its menu is sessions only (the flat list asserts the absence).
+  rosterMarkup.includes('data-new') && /New bot group/.test(rosterMarkup),
+  markup.slice(markup.indexOf('data-new'), markup.indexOf('data-new') + 200)
+)
+check(
+  'one button groups the right-hand surfaces — files, screen, scheduled jobs',
+  markup.includes('data-panels') &&
+    ['File browser', 'Profile screen', 'Scheduled jobs'].every(label => markup.includes(label)),
+  markup.slice(markup.indexOf('data-panels'), markup.indexOf('data-panels') + 300)
+)
+check(
+  'the heading line is gone — no title, no count, no build stamp over the list',
+  !markup.includes('profilesLabel') &&
+    !/\d+ · live \d+\/\d+/.test(markup) &&
+    markup.includes('data-settings')
+)
+check(
+  'the settings button opens a modal, and the modal says where its contents will go',
+  (() => {
+    __internals.$settingsOpen.set(true)
+    const open = render()
+    __internals.$settingsOpen.set(false)
+    const closed = render()
+
+    return (
+      open.includes('Nothing to configure yet') &&
+      open.includes('Build 2.') &&
+      !closed.includes('Nothing to configure yet')
+    )
+  })(),
+  'the modal does not open, or does not close'
 )
 
 const failedNow = results.filter(r => !r.ok)
