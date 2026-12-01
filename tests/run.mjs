@@ -10556,7 +10556,7 @@ check(
     const src = readFileSync(new URL('./plugin.js', import.meta.url), 'utf8')
 
     return (
-      /const makeWay = Boolean\(held\) && String\(over\?\.before/.test(src) &&
+      /const makeWay = Boolean\(held\) && String\(gapBeforeName/.test(src) &&
       /style: makeWay \? \{ marginTop: RAIL_MAKE_WAY \}/.test(src) &&
       src.includes("'data-rail-gap'")
     )
@@ -10576,6 +10576,27 @@ check(
     botChatCalls[0].params.include_hidden === true &&
     botChatCalls[0].params.profile === 'bb',
   JSON.stringify(botChatCalls[0]?.params || null)
+)
+
+// ── 2.12.3: which disc opens the gap (the bug was reading `before` as a name) ──
+
+check(
+  'the gap opens AHEAD of the disc whose top half is hovered',
+  __internals.railGapBefore({ held: 'a', order: ['x', 'y', 'z'], over: { before: true, name: 'y' } }) === 'y'
+)
+check(
+  '…and ahead of the NEXT disc when the bottom half is hovered',
+  (() => {
+    const gap = __internals.railGapBefore({ held: 'a', order: ['x', 'y', 'z'], over: { before: false, name: 'y' } })
+
+    return gap === 'z'
+  })(),
+  String(__internals.railGapBefore({ held: 'a', order: ['x', 'y', 'z'], over: { before: false, name: 'y' } }))
+)
+check(
+  'hovering the last disc from below opens NO gap (it lands at the end), and an idle rail opens none',
+  __internals.railGapBefore({ held: 'a', order: ['x', 'y'], over: { before: false, name: 'y' } }) === null &&
+    __internals.railGapBefore({ held: '', order: ['x', 'y'], over: { before: true, name: 'y' } }) === null
 )
 
 const failedNow = results.filter(r => !r.ok)

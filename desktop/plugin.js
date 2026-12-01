@@ -481,7 +481,7 @@ const AVATAR_ROW_SIZE = 17
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.12.2'
+const BUILD = '2.12.3'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 14
@@ -8896,6 +8896,25 @@ function ProfileRail({
       : button
   }
 
+  // Which disc should open a gap? `railDragTarget` answers `{name, before}` where
+  // `before` is a BOOLEAN — the pointer is over that disc's top half (insert ahead of
+  // it) or its bottom half (insert behind it, i.e. ahead of the NEXT visible disc).
+  // Reading `over.before` as a name was the bug that made this invisible.
+  const visibleNames = []
+
+  for (const block of blocks || []) {
+    if (block.kind === 'profile') {
+      // A profile block carries the row, not a name (`railBlocks`: `{kind:'profile', row}`).
+      visibleNames.push((block.row || block).name)
+    } else if (!block.collapsed) {
+      for (const member of block.rows || []) {
+        visibleNames.push(member.name)
+      }
+    }
+  }
+
+  const gapBeforeName = railGapBefore({ held, order: visibleNames, over })
+
   return jsx(
     'div',
     {
@@ -8935,12 +8954,12 @@ function ProfileRail({
             const { row } = block
             const rollup = dots?.[row.name] || null
 
-            // The rail MAKES WAY while a drag is over it: the disc the pointer names
-            // as the insertion point drops by a gap and draws the bar above itself, so
-            // everything below shifts and the landing place is visible before the drop
-            // (Pedro, 2026-12-01: "the other profiles should make way ... to show the
-            // user where it's going to be placed").
-            const makeWay = Boolean(held) && String(over?.before || '') === String(row.name)
+            // The rail MAKES WAY while a drag is over it: the disc at the insertion
+            // point drops by a gap and draws the bar above itself, so everything below
+            // shifts and the landing place is visible before the drop (Pedro,
+            // 2026-12-01: "the other profiles should make way ... to show the user where
+            // it's going to be placed").
+            const makeWay = Boolean(held) && String(gapBeforeName || '') === String(row.name)
 
             return [
               jsx(
@@ -10526,6 +10545,26 @@ function railDragTarget({ clientY, name, under }) {
   }
 
   return { before: clientY < box.top + box.height / 2, name: target }
+}
+
+/**
+ * Which disc opens a gap while a drag is over the rail. `railDragTarget` answers
+ * `{name, before}` where `before` is a BOOLEAN — over that disc's top half (insert
+ * ahead of it) or its bottom half (insert behind it, i.e. ahead of the NEXT visible
+ * disc). Pure, so the landing slot is testable without a pointer or a layout.
+ */
+function railGapBefore({ held, order, over }) {
+  if (!held || !over?.name) {
+    return null
+  }
+
+  if (over.before) {
+    return String(over.name)
+  }
+
+  const at = (order || []).indexOf(String(over.name))
+
+  return at >= 0 && at + 1 < (order || []).length ? order[at + 1] : null
 }
 
 /** The picker's groups: the profile sections in their own order, then one group
@@ -15667,6 +15706,7 @@ export const __internals = {
   $paneView,
   isBotChatSession,
   listedSessionRows,
+  railGapBefore,
   pickerGroups,
   railDragTarget,
   $newSessionOpen,
