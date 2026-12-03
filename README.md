@@ -30,7 +30,7 @@ Right now, it is a plugin for the **Hermes Desktop** app.
 | 🖱️ **Right-click menus** | Profile, session, group heading — the same verbs in each |
 | 🖱️ **Profile-aware clicks** | A session under another profile moves the app there, and the tab strip follows |
 | ✅ **Multi-select** | Right-click a row to start a batch, then archive, delete, or Apropos the set in one go |
-| 🔀 **Two views, one button** | The roster — a row per profile, its sessions under it — or **Perso**, every profile's sessions in one activity-ordered list. The button beside multi-select flips between them, and the pane remembers which you chose |
+| 🔀 **Two views, one button** | **Perso** — every profile's sessions in one activity-ordered list — or the roster, a row per profile with its sessions under it. A fresh install opens on Perso; the button beside multi-select flips between them, and the pane remembers which you chose |
 | 🎚️ **Profile rail** | In Perso, the avatar column down the left edge is a filter: press a profile and the list narrows to its sessions, "All" on top gives every profile back. Each disc carries that profile's own status light |
 | 🗂️ **Profile groups** | Named sections shared with the Bots pane; an empty one explains how to fill it |
 | 🌱 **Apropos** *(beta)* | A fresh session that already knows the background of the ones you picked |
@@ -123,15 +123,16 @@ one install and not the next. Getting here meant a rename (`messenger` → `pers
 
 One tab, two bodies, and the button beside multi-select flips between them.
 
-- **Personae** — the roster: a row per profile, expandable into that profile's sessions.
 - **Perso** — one flat list of *every* profile's sessions in activity order, each row
   carrying its profile's picture and name, split into Unread / Running / Read.
+- **Personae** — the roster: a row per profile, expandable into that profile's sessions.
 
-Both are the same pane over the same store. Multi-select, groups, Apropos, hide and
-archive behave identically on either side, because there is only one of each. The
-glyph shows where the press goes — `list-flat` means "Perso is one click away",
-`list-tree` means the roster is — and the choice is remembered per install, so a
-user who lives in the flat list is not handed the roster on every launch.
+A fresh install opens on **Perso**. Both are the same pane over the same store, so
+multi-select, groups, Apropos, hide and archive behave identically on either side,
+because there is only one of each. The glyph shows where the press goes —
+`list-flat` means "Perso is one click away", `list-tree` means "the roster is" — and
+the choice is remembered per install, so anyone who moves to the roster keeps it on the
+next launch.
 
 ---
 
