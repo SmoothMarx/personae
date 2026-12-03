@@ -481,7 +481,7 @@ const AVATAR_ROW_SIZE = 17
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.12.7'
+const BUILD = '2.12.8'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 14
@@ -1546,17 +1546,10 @@ function projectTreeNodes(tree) {
     })
   }
 
-  const home =
-    out.find(node => node.isNoProject) || {
-      cwd: '',
-      id: NO_PROJECT_ID,
-      isNoProject: true,
-      label: NO_PROJECT_LABEL,
-      lastActive: 0,
-      sessionIds: []
-    }
-
-  return [...out.filter(node => node !== home && !node.isNoProject), home]
+  // No synthetic "Home" bucket (Pedro, 2026-12-03: "no more 'home' groups"). A
+  // session with no project is simply not in a box; inventing a group for it put a
+  // permanent, unnameable bucket at the end of every list of real ones.
+  return out.filter(node => !node.isNoProject)
 }
 
 /** Which project owns each loaded ROW. The backend serves session ids as the
@@ -8607,10 +8600,14 @@ function ProfileChatEmpty({ sessionId }) {
   const roster = useQuery({ queryKey: ROSTER_KEY, queryFn: fetchRoster, staleTime: 5000 })
   const row = (roster.data || []).find(entry => entry.name === String(profile || ''))
 
-  if (
-    !claimsChatEmpty({ sessionId, activeId, focusedId, openedAt: opened, now: Date.now() }) ||
-    !row
-  ) {
+  // A KNOWN PROFILE is the whole condition (Pedro, 2026-12-03: "when opening a new
+  // session, the background should have the profile's picture and his name … this
+  // used to be a feature but seems to have disappeared"). It disappeared because the
+  // claim was also bounded by a TTL: the hero drew for a few seconds after THIS pane
+  // opened the chat, then expired and left a blank transcript. The slot itself only
+  // mounts for an EMPTY transcript, so there is no other chat to decorate wrongly —
+  // and the profile is what the hero is FOR.
+  if (!row) {
     return null
   }
 
@@ -15057,6 +15054,36 @@ function MessengerPane() {
     // had nothing recent. `flatSource` (function scope, above) is that map
     // narrowed again by the rail.
 
+    // Bot Mode groups profiles too (D0N8, Personal, MMAPP, Finance…), and a
+    // profile filed THERE should stand here in the same place (Pedro, 2026-12-03:
+    // "in bot mode you can see profiles are grouped … that grouping should be shown
+    // in the vertical profile rail"). Those sections are read from the profile's own
+    // `ui_meta['hermes-bots']` — the document Bot Mode writes — and this pane's own
+    // sections still win where they exist, so nothing the user made here moves.
+    const botFiled = {}
+    const botSections = []
+
+    for (const row of rows) {
+      const meta = row?.botsMeta && typeof row.botsMeta === 'object' ? row.botsMeta : {}
+      const id = String(meta.sectionId || '').trim()
+
+      if (!id) {
+        continue
+      }
+
+      botFiled[row.name] = id
+
+      if (!botSections.some(section => section.id === id)) {
+        botSections.push({ id, name: String(meta.sectionName || '').trim() || t('groupFallback') })
+      }
+    }
+
+    const railSections = [
+      ...botSections,
+      ...(model.sections || []).filter(section => !botSections.some(mine => mine.id === section.id))
+    ]
+    const railFiled = { ...botFiled, ...filedByProfile }
+
     body = jsxs('div', {
       // The rail sits BESIDE the list, not above it: the pane is a 280px
       // column, and a horizontal strip of twenty-six faces would eat a row of
@@ -15071,10 +15098,10 @@ function MessengerPane() {
           // (Pedro, 2026-12-01: "these options should apply to both views").
           blocks: railBlocks({
             collapsed: model.collapsed || [],
-            filed: filedByProfile,
+            filed: railFiled,
             order: profileOrder,
             rows,
-            sections: model.sections || []
+            sections: railSections
           }),
           dots: profileDots,
           onEditProfile: setEditingProfileRow,
@@ -15208,8 +15235,11 @@ function MessengerPane() {
 
           createSessionGroup(profile, nextGroupName(profile, false), [])
         },
-        // "New session → which profile?" is a dialog (no submenu family in the SDK).
-        onNewSessionDialog: () => $newSessionOpen.set(true),
+        // "New session → which profile?" is a dialog ONLY while the rail is on All
+        // profiles; with a profile chosen the rail has already answered the question
+        // (Pedro, 2026-12-03: "if a particular profile is selected on the rail, the +
+        // button opens a new session with the selected profile").
+        onNewSessionDialog: () => (railProfile ? newSession(railProfile) : $newSessionOpen.set(true)),
         onFiles: openCoreFiles,
         onSettings: () => $settingsOpen.set(true),
         // The right-hand surfaces, grouped behind one button (see Toolbar).
@@ -15460,6 +15490,8 @@ export default {
       en: {
         activeNow: 'Active now',
         allProfiles: 'All profiles',
+        // A Bot Mode section with no name of its own still needs a heading.
+        groupFallback: 'Group',
         anyActivity: 'Any activity',
         anySessions: 'Any profile',
         bodyMatch: 'Message text match',
