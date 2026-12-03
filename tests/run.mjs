@@ -9157,11 +9157,21 @@ h.rest.byProfile = {}
         __internals.noteOpened('fresh-1')
 
         const hero = renderToStaticMarkup(jsx(__internals.ProfileChatEmpty, { sessionId: 'fresh-1' }))
-        const stranger = renderToStaticMarkup(jsx(__internals.ProfileChatEmpty, { sessionId: 'never-opened' }))
 
+        // The claim is no longer a TTL (the user, 2026-12-03: the hero "used to be a
+        // feature but seems to have disappeared"). What still must not happen is a
+        // hero for a chat whose profile is UNKNOWN — there is nothing to draw.
         __internals.$opened.set({})
         host.state.focusedStoredSessionId.set(null)
         host.state.focusedSessionProfile.set(null)
+        host.state.profile.set('')
+
+        const stranger = renderToStaticMarkup(jsx(__internals.ProfileChatEmpty, { sessionId: 'never-opened' }))
+
+        host.state.profile.set('zulu')
+        const noClaim = renderToStaticMarkup(jsx(__internals.ProfileChatEmpty, { sessionId: 'never-opened' }))
+
+        host.state.profile.set('')
         if (savedRoster) h.queryResults['personae|roster'] = savedRoster
         if (savedAvatar) h.queryResults['personae|avatar|zulu'] = savedAvatar
 
@@ -9169,7 +9179,10 @@ h.rest.byProfile = {}
           hero.includes('data-slot="profile_chat_empty"') &&
           hero.includes(AVATAR_DATA_URL) &&
           hero.includes('>Zulu<') &&
-          stranger === ''
+          // No profile in view → no hero.
+          stranger === '' &&
+          // A profile in view → the hero draws even without an open record.
+          noClaim.includes('data-slot="profile_chat_empty"')
         )
       })(),
       'the hero did not draw, or drew a chat it does not own'
@@ -9857,8 +9870,11 @@ h.rest.byProfile = {}
 const BOX_BLUE = '#3b82f6'
 const treeOf = projects => ({ active_id: null, projects, scoped_session_ids: [] })
 
+// SUPERSEDED IN PLACE (2.12.8): the synthetic "Home" bucket used to be forced to
+// the END of the project list. the user, 2026-12-03: "no more 'home' groups" — a
+// session with no project is simply not in a box, so the bucket is not drawn at all.
 check(
-  'the Home box is drawn LAST, whether the backend puts it first or omits it',
+  'there is no Home box — the backend listing it or not changes nothing',
   (() => {
     const listed = __internals.projectTreeNodes(
       treeOf([{ id: '__no_project__', label: 'Home' }, { id: 'p1', label: 'One' }])
@@ -9866,10 +9882,11 @@ check(
     const omitted = __internals.projectTreeNodes(treeOf([{ id: 'p1', label: 'One' }]))
 
     return (
-      listed.at(-1).id === '__no_project__' &&
+      listed.length === 1 &&
       listed[0].id === 'p1' &&
-      omitted.at(-1).id === '__no_project__' &&
-      omitted.length === 2
+      omitted.length === 1 &&
+      omitted[0].id === 'p1' &&
+      !listed.some(node => node.isNoProject)
     )
   })()
 )
