@@ -10966,6 +10966,35 @@ check(
   'one door drops a source the other keeps — a complete answer on one side is empty on the other'
 )
 
+
+// ── 2.12.21: a folder pours its members out when it opens ───────────────────
+check(
+  'a folded folder holds its members; an open one hands them to the pour',
+  (() => {
+    const rows = [
+      { label: 'Zulu', name: 'zulu' },
+      { label: 'Delta', name: 'delta' }
+    ]
+    const sections = [{ id: 'sec-a', name: 'A' }]
+    const filed = { delta: 'sec-a', zulu: 'sec-a' }
+    const open = __internals.railBlocks({ collapsed: [], filed, order: [], rows, sections })[0]
+    const shut = __internals.railBlocks({ collapsed: ['sec-a'], filed, order: [], rows, sections })[0]
+
+    return open.rows.length === 2 && shut.rows.length === 2 && shut.collapsed === true && open.collapsed === false
+  })(),
+  'the block shape the pour reads is not what railBlocks returns'
+)
+
+check(
+  'the open animation is real: staggered, on the members, quiet when asked',
+  /pourOutMembers\(railRef\.current, opened\)/.test(SRC) &&
+    /node\.animate\?\.\(/.test(SRC) &&
+    /delay: Math\.min\(index \* 26, 180\)/.test(SRC) &&
+    /prefers-reduced-motion: reduce/.test(SRC) &&
+    SRC.includes("'data-rail-member-index'"),
+  'no staggered Web Animation wired to the folder open'
+)
+
 console.log(`\n${results.length - failedNow.length}/${results.length} passed`)
 
 process.exit(failedNow.length ? 1 : 0)

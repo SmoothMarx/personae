@@ -506,7 +506,7 @@ const AVATAR_ROW_SIZE = 17
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.12.20'
+const BUILD = '2.12.21'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 14
@@ -9090,6 +9090,53 @@ function railMenuEntries({ onEditProfile, onMove, onNewest, onNewGroup, onNewSes
   ]
 }
 
+/** The members of a folder POUR OUT of it when it opens (the user, 2026-12-03: "put
+ *  a little animation when opening a folder in the vertical rail, slide out the
+ *  profiles from inside the folder").
+ *
+ *  Web Animations, not a CSS keyframe: a plugin ships one file and cannot add a
+ *  stylesheet, and this way the stagger is a parameter rather than 20 generated
+ *  classes. `both` keeps the first frame painted during the delay, so a member
+ *  never flashes at its final position before starting. Motion is dropped whole
+ *  when the system asks for less of it. */
+function pourOutMembers(container, sectionIds) {
+  const nodes = container?.querySelectorAll?.('[data-rail-member]')
+
+  if (!nodes?.length) {
+    return
+  }
+
+  const quiet = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches
+  const wanted = new Set(sectionIds.map(String))
+
+  for (const node of nodes) {
+    if (!wanted.has(String(node.getAttribute('data-rail-member')))) {
+      continue
+    }
+
+    if (quiet) {
+      continue
+    }
+
+    const index = Number(node.getAttribute('data-rail-member-index')) || 0
+
+    node.animate?.(
+      [
+        { opacity: 0, transform: 'translateY(-10px) scale(0.88)' },
+        { opacity: 1, transform: 'none' }
+      ],
+      {
+        // Staggered from the folder's mouth downwards; capped so a big folder
+        // does not turn an open into a slideshow.
+        delay: Math.min(index * 26, 180),
+        duration: 220,
+        easing: 'cubic-bezier(.22, 1, .36, 1)',
+        fill: 'both'
+      }
+    )
+  }
+}
+
 function ProfileRail({
   blocks,
   dots,
@@ -9124,6 +9171,33 @@ function ProfileRail({
   const heldRef = useRef('')
   const overRef = useRef(null)
   const draggedRef = useRef(false)
+  const railRef = useRef(null)
+  // Which folders are open, as one string: the effect below fires on the SET, not
+  // on a render, so an unrelated redraw never replays the pour.
+  const openGroups = (blocks || [])
+    .filter(block => block.kind === 'group' && !block.collapsed)
+    .map(block => String(block.id))
+  const openKey = openGroups.join(',')
+  const openBefore = useRef(openKey)
+  const firstDraw = useRef(true)
+
+  useEffect(() => {
+    const before = new Set(openBefore.current ? openBefore.current.split(',') : [])
+    const opened = openGroups.filter(id => !before.has(id))
+
+    openBefore.current = openKey
+
+    // The first draw is the app loading, not a fold the user made.
+    if (firstDraw.current) {
+      firstDraw.current = false
+
+      return
+    }
+
+    if (opened.length) {
+      pourOutMembers(railRef.current, opened)
+    }
+  }, [openKey])
 
   const endDrag = () => {
     heldRef.current = ''
@@ -9327,6 +9401,7 @@ function ProfileRail({
     {
       'aria-label': t('profileRail'),
       'data-profile-rail': '',
+      ref: railRef,
       // Its OWN scroll: the rail is a column of faces that can outgrow the pane
       // while the session list beside it keeps its own (the user, 2026-12-01: "is it
       // possible to have the vertical profile list scroll independently from the
@@ -9515,15 +9590,26 @@ function ProfileRail({
             // exactly "they expand to show the profile list of that group".
             ...(block.collapsed
               ? []
-              : block.rows.map(row => {
+              : block.rows.map((row, index) => {
                   const rollup = dots?.[row.name] || null
 
-                  return disc(
-                    row.name,
-                    jsx(Avatar, { row, size: RAIL_FACE }, 'avatar'),
-                    rollup,
-                    railTitle(row.label || row.name, rollup, t),
-                    row
+                  // A wrapper only because the pour needs a node to animate: the
+                  // disc keeps its own layout and every drag target stays put.
+                  return jsx(
+                    'div',
+                    {
+                      'data-rail-member': String(block.id),
+                      'data-rail-member-index': String(index),
+                      className: 'w-full shrink-0',
+                      children: disc(
+                        row.name,
+                        jsx(Avatar, { row, size: RAIL_FACE }, 'avatar'),
+                        rollup,
+                        railTitle(row.label || row.name, rollup, t),
+                        row
+                      )
+                    },
+                    `member-${row.name}`
                   )
                 }))
           ]
