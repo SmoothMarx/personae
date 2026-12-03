@@ -473,6 +473,11 @@ const OPENED_TTL_MS = 12 * 60 * 60 * 1000
 /** Bounded: this is a view watermark, not history. Oldest entries go first. */
 const SEEN_KEY = 'perso-seen-v1'
 const SEEN_MAX = 400
+/** Two view toggles the user owns. Neither was remembered: "show hidden" and the
+ *  archived section reverted on every relaunch (Pedro, 2026-12-03: "Any change in
+ *  UI, or setting made by the user must persist between restarts and reloads"). */
+const REVEAL_HIDDEN_KEY = 'personae-reveal-hidden-v1'
+const ARCHIVE_OPEN_KEY = 'personae-archive-open-v1'
 const FLAT_PAGE = 50
 /** How many rows the flat list ASKS each profile for.
  *
@@ -488,7 +493,7 @@ const AVATAR_ROW_SIZE = 17
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.12.12'
+const BUILD = '2.12.13'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 14
@@ -2468,6 +2473,17 @@ function reorderSessionGroups(profile, id, onto) {
 /** Local storage stays the source the pane reads, written FIRST and
  *  synchronously as ever; the server sync only ever learns about the change
  *  afterwards, so a dead or missing backend can never cost the user an edit. */
+/** Read one preference, wherever the caller is: the pane's own load path has a
+ *  `store` local, a component does not (Pedro, 2026-12-03: every UI change must
+ *  survive a relaunch). One reader also gives the harness a single shape to audit. */
+function readStored(key, fallback) {
+  try {
+    return ctxRef?.storage?.get?.(key, fallback)
+  } catch {
+    return fallback
+  }
+}
+
 function persist(key, value) {
   try {
     Promise.resolve(ctxRef?.storage?.set?.(key, value)).catch(() => undefined)
@@ -8873,7 +8889,7 @@ function ProfileChatEmpty({ sessionId }) {
 
 /** How wide one disc in the rail is. Small on purpose: the pane is 280px and
  *  the rail is chrome beside the list, not a second column of it. */
-const RAIL_FACE = 26
+const RAIL_FACE = 29 // 26 + 10% (Pedro, 2026-12-03: "pictures a bit bigger, like 10%")
 
 /** How long a disc must be HELD before it becomes draggable. Long enough that a
  *  click-then-nudge never re-orders the rail, short enough that a deliberate
@@ -9213,7 +9229,7 @@ function ProfileRail({
       // sessions list?"). `min-h-0` is what lets a flex child scroll at all;
       // `overscroll-contain` keeps a flick at its end from yanking the list.
       className:
-        'flex min-h-0 shrink-0 flex-col items-center gap-1 overflow-y-auto overscroll-contain px-1 py-1',
+        'flex min-h-0 shrink-0 flex-col items-center gap-1 overflow-y-auto overscroll-contain px-1.5 py-1',
       role: 'group',
       children: [
         disc(
@@ -14722,8 +14738,26 @@ function MessengerPane() {
   // The flat list draws EVERY row it fetched: "All" is a statement about the
   // whole set, not about the first page of it.
   const [flatCap, setFlatCap] = useState(Number.POSITIVE_INFINITY)
-  const [archOpen, setArchOpen] = useState(false)
-  const [revealHidden, setRevealHidden] = useState(false)
+  const [archOpen, setArchOpen] = useState(() => readStored(ARCHIVE_OPEN_KEY, false) === true)
+  const [revealHidden, setRevealHidden] = useState(() => readStored(REVEAL_HIDDEN_KEY, false) === true)
+
+  const toggleArchOpen = () =>
+    setArchOpen(open => {
+      const next = !open
+
+      persist(ARCHIVE_OPEN_KEY, next)
+
+      return next
+    })
+
+  const toggleRevealHidden = () =>
+    setRevealHidden(revealed => {
+      const next = !revealed
+
+      persist(REVEAL_HIDDEN_KEY, next)
+
+      return next
+    })
 
   /** Commit an inline session rename, then drop the field. The list picks the
    *  new title up on its next poll (the query key does not change). */
@@ -15584,7 +15618,7 @@ function MessengerPane() {
               nowMs,
               onDragStart: startDrag,
               onMore: () => setFlatCap(count => count + FLAT_PAGE),
-              onToggleHidden: () => setRevealHidden(revealed => !revealed),
+              onToggleHidden: toggleRevealHidden,
               profileRows: Object.fromEntries(rows.map(row => [row.name, row])),
               revealHidden,
               searching,
@@ -15599,7 +15633,7 @@ function MessengerPane() {
               handlers: persoHandlers,
               names: railProfile ? [railProfile] : rows.map(row => row.name),
               nowMs,
-              onToggle: () => setArchOpen(open => !open),
+              onToggle: toggleArchOpen,
               open: archOpen,
               profileRows: Object.fromEntries(rows.map(row => [row.name, row])),
               t

@@ -10911,6 +10911,40 @@ check(
   })()
 )
 
+
+// ── 2.12.13: every preference written is a preference READ ──────────────────
+// Pedro's standing rule, 2026-12-03: "Any change in UI, or setting made by the
+// user must persist between restarts and reloads". Three settings had already
+// shipped write-without-a-read (profile order, section folds, view toggles); this
+// is the audit that stops the next one.
+check(
+  'every preference this pane WRITES is also READ back on load',
+  (() => {
+    const src = readFileSync(new URL('./plugin.js', import.meta.url), 'utf8')
+    const written = new Set([...src.matchAll(/persist\(([A-Z][A-Z0-9_]*)/g)].map(m => m[1]))
+    const read = new Set(
+      [...src.matchAll(/store\??\.get\??\.\(([A-Z][A-Z0-9_]*)/g)].map(m => m[1])
+    )
+    for (const match of src.matchAll(/readStored\(([A-Z][A-Z0-9_]*)/g)) {
+      read.add(match[1])
+    }
+    const orphans = [...written].filter(key => !read.has(key))
+
+    return orphans.length === 0
+  })(),
+  (() => {
+    const src = readFileSync(new URL('./plugin.js', import.meta.url), 'utf8')
+    const written = new Set([...src.matchAll(/persist\(([A-Z][A-Z0-9_]*)/g)].map(m => m[1]))
+    const read = new Set([...src.matchAll(/store\??\.get\??\.\(([A-Z][A-Z0-9_]*)/g)].map(m => m[1]))
+
+    for (const match of src.matchAll(/readStored\(([A-Z][A-Z0-9_]*)/g)) {
+      read.add(match[1])
+    }
+
+    return [...written].filter(key => !read.has(key)).join(',')
+  })()
+)
+
 console.log(`\n${results.length - failedNow.length}/${results.length} passed`)
 
 process.exit(failedNow.length ? 1 : 0)
