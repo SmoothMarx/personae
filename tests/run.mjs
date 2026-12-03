@@ -10949,7 +10949,7 @@ check(
 // ── 2.12.14: the two doors must agree, and an empty answer is not an answer ──
 check(
   'an EMPTY backend answer asks the other door instead of erasing the profile',
-  /if \(!data\.sessions\.length\) \{\s*\n\s*return null/.test(SRC),
+  /if \(!data\.sessions\.length\) \{[\s\S]{0,400}?return null/.test(SRC),
   '`[]` is truthy in JS, so an empty answer still wins over the RPC page'
 )
 

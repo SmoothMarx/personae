@@ -478,6 +478,11 @@ const SEEN_MAX = 400
  *  UI, or setting made by the user must persist between restarts and reloads"). */
 const REVEAL_HIDDEN_KEY = 'personae-reveal-hidden-v1'
 const ARCHIVE_OPEN_KEY = 'personae-archive-open-v1'
+/** TEMPORARY (2026-12-03): the desktop app forwards renderer console output to
+ *  desktop.log, which is how a pane can answer a question about ITS OWN runtime
+ *  without asking the user to read a screen back. Armed for the profile whose
+ *  listing comes back empty while its store plainly holds conversations. */
+const DEBUG_PROFILE_PROBE = true
 const FLAT_PAGE = 50
 /** How many rows the flat list ASKS each profile for.
  *
@@ -493,7 +498,7 @@ const AVATAR_ROW_SIZE = 17
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.12.16'
+const BUILD = '2.12.17'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 14
@@ -6734,6 +6739,22 @@ async function listProfileSessions(profile, pageSize = SESSIONS_PER_PROFILE) {
     }
 
     const raw = Array.isArray(res?.sessions) ? res.sessions : []
+
+    // TEMPORARY (2026-12-03): an empty listing for a profile whose store holds
+    // conversations is invisible from here, so say what came back. The desktop
+    // forwards renderer console output to desktop.log.
+    if (DEBUG_PROFILE_PROBE && !raw.length) {
+      console.error(
+        '[personae] empty listing ' +
+          JSON.stringify({
+            hasRest: typeof ctxRef?.rest,
+            limit,
+            profile,
+            reply: res && typeof res === 'object' ? Object.keys(res) : typeof res
+          })
+      )
+    }
+
     return { count: raw.length, sessions: listedSessionRows(raw) }
   }
 
@@ -6857,6 +6878,10 @@ async function listConversations(profile, limit = SESSIONS_FILL_CAP) {
   // however many conversations the RPC could name. Empty means "ask the other
   // door" (the RPC is authoritative for an empty profile too: it says zero as well).
   if (!data.sessions.length) {
+    if (DEBUG_PROFILE_PROBE) {
+      console.error('[personae] empty conversations door ' + JSON.stringify({ profile, reply: Object.keys(data || {}) }))
+    }
+
     return null
   }
 
