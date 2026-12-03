@@ -10878,6 +10878,34 @@ check(
   })()
 )
 
+
+// ── 2.12.11: the rail's order survives a restart ────────────────────────────
+check(
+  'the rail’s profile order is READ back on load, not only written',
+  (() => {
+    h.storage[__internals.PROFILE_ORDER_KEY] = ['profile-h', 'zulu', 'profile-a']
+    __internals.loadPrefs()
+
+    const restored = __internals.$profileOrder.get()
+    // …and it places profiles INSIDE a folder with the same list: the rail asks
+    // `orderProfiles` once and splits by membership (see railBlocks).
+    const blocks = __internals.railBlocks({
+      collapsed: [],
+      filed: { zulu: 'sec-a' },
+      order: restored,
+      rows: [{ name: 'zulu' }, { name: 'profile-h' }, { name: 'profile-a' }],
+      sections: [{ id: 'sec-a', name: 'A' }]
+    })
+    const inside = (blocks.find(block => block.id === 'sec-a')?.rows || []).map(row => row.name)
+    const outside = blocks.filter(block => block.kind === 'profile').map(block => block.row.name)
+
+    delete h.storage[__internals.PROFILE_ORDER_KEY]
+    __internals.loadPrefs()
+
+    return restored.join(',') === 'profile-h,zulu,profile-a' && inside.join(',') === 'zulu' && outside.join(',') === 'profile-h,profile-a'
+  })()
+)
+
 console.log(`\n${results.length - failedNow.length}/${results.length} passed`)
 
 process.exit(failedNow.length ? 1 : 0)
