@@ -498,7 +498,7 @@ const AVATAR_ROW_SIZE = 17
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.12.18'
+const BUILD = '2.12.19'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 14
@@ -6755,6 +6755,17 @@ async function listProfileSessions(profile, pageSize = SESSIONS_PER_PROFILE) {
       )
     }
 
+    if (!raw.length) {
+      // The RPC answered nothing. Its own backend reads the same store without
+      // the gateway's routing, so ask IT before calling the profile empty — a
+      // profile that both doors call empty really is empty.
+      const salvaged = await listConversations(profile, limit, { force: true })
+
+      if (salvaged && salvaged.length) {
+        return { count: salvaged.length, sessions: salvaged }
+      }
+    }
+
     return { count: raw.length, sessions: listedSessionRows(raw) }
   }
 
@@ -6845,7 +6856,7 @@ async function listHiddenSessions(profile) {
 const CONVERSATIONS_TTL_MS = 4000
 const conversationsCache = new Map()
 
-async function listConversations(profile, limit = SESSIONS_FILL_CAP) {
+async function listConversations(profile, limit = SESSIONS_FILL_CAP, { force = false } = {}) {
   const rest = ctxRef?.rest
 
   if (typeof rest !== 'function') {
@@ -6855,7 +6866,7 @@ async function listConversations(profile, limit = SESSIONS_FILL_CAP) {
   const key = `${profile}:${Number(limit) || SESSIONS_FILL_CAP}`
   const hit = conversationsCache.get(key)
 
-  if (hit && Date.now() - hit.at < CONVERSATIONS_TTL_MS) {
+  if (!force && hit && Date.now() - hit.at < CONVERSATIONS_TTL_MS) {
     return hit.rows
   }
 
@@ -6865,11 +6876,19 @@ async function listConversations(profile, limit = SESSIONS_FILL_CAP) {
     data = await rest(
       `/conversations?profile=${encodeURIComponent(profile)}&limit=${Number(limit) || SESSIONS_FILL_CAP}`
     )
-  } catch {
+  } catch (error) {
+    if (DEBUG_PROFILE_PROBE && force) {
+      console.error('[personae] conversations door threw ' + JSON.stringify({ message: String(error?.message || error), profile }))
+    }
+
     return null
   }
 
   if (!data || data.error || !Array.isArray(data.sessions)) {
+    if (DEBUG_PROFILE_PROBE && force) {
+      console.error('[personae] conversations door refused ' + JSON.stringify({ error: data?.error ?? null, profile, reply: data ? Object.keys(data) : null }))
+    }
+
     return null
   }
 
