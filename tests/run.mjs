@@ -206,6 +206,16 @@ const ctx = {
     }
 
     const profile = options?.body?.profile ?? new URLSearchParams(String(path).split('?')[1] || '').get('profile')
+
+    // The COMPLETE conversation list is a separate door with its own answers: a
+    // backend that does not serve it must look UNMOUNTED (the pane then keeps the
+    // RPC page), not empty — an empty list would silently erase every session.
+    if (String(path).startsWith('/conversations')) {
+      const rows = h.rest.conversations?.[profile]
+
+      return rows ? { count: rows.length, profile, sessions: rows } : { error: 'not mounted', profile, sessions: [] }
+    }
+
     const entry = h.rest.byProfile?.[profile]
 
     if (entry instanceof Error) {
@@ -10633,6 +10643,52 @@ check(
 
 const failedNow = results.filter(r => !r.ok)
 
+// ── 2.12.7: the list is the BACKEND's complete answer when it has one ───────
+// `session.list` excludes child sessions, and that is where a long conversation
+// lives after a compaction: the RPC page shrinks with use (6 rows against hundreds in
+// one store, 81 against hundreds in another). the user, 2026-12-03: "conversations still
+// missing on some profiles".
+
+{
+  h.rest.conversations = {
+    zz: [
+      { id: 'c1', message_count: 12, source: 'desktop', title: 'Complete one' },
+      { id: 'c2', message_count: 3, source: 'desktop', title: 'Bot Chat' },
+      { id: 'c3', message_count: 9, source: 'cron', title: 'nightly' }
+    ]
+  }
+  h.requests.length = 0
+
+  const rows = await __internals.listProfileSessions('zz', 10)
+  const drawn = Array.isArray(rows) ? rows : rows?.sessions || []
+
+  check(
+    'the complete list is the backend’s, and a Bot Chat or a cron run is dropped from it too',
+    drawn.length === 1 && drawn[0].id === 'c1',
+    JSON.stringify(drawn.map(row => row.id))
+  )
+  check(
+    '…and the RPC is not asked at all once the backend has answered',
+    !h.requests.some(entry => entry.method === 'session.list' && entry.params?.profile === 'zz'),
+    JSON.stringify(h.requests.map(entry => entry.method))
+  )
+
+  delete h.rest.conversations
+  h.requests.length = 0
+  h.responses['session.list'] = () => ({ sessions: [{ id: 'r1', message_count: 2, source: 'desktop', title: 'From the RPC' }] })
+
+  // A different profile: the answer above is cached for a few seconds by design.
+  const fallback = await __internals.listProfileSessions('zz-fallback', 10)
+  const fallbackRows = Array.isArray(fallback) ? fallback : fallback?.sessions || []
+
+  check(
+    '…and a backend that does not serve it falls back to the RPC page instead of an empty list',
+    fallbackRows.some(row => row.id === 'r1') &&
+      h.requests.some(entry => entry.method === 'session.list' && entry.params?.profile === 'zz-fallback'),
+    JSON.stringify(fallbackRows.map(row => row.id))
+  )
+}
+
 console.log(`\n${results.length - failedNow.length}/${results.length} passed`)
 
 process.exit(failedNow.length ? 1 : 0)
@@ -10645,3 +10701,4 @@ check(
   SRC.includes('onNewGroup: isRoster') && SRC.includes('const id = createSection(nextSectionName())'),
   'the roster lost the only way to make a group of profiles'
 )
+

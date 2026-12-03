@@ -303,6 +303,108 @@ async def archived(
     return {"profile": profile, "count": len(out), "sessions": out}
 
 
+@router.get("/conversations")
+async def conversations(
+    profile: str = "",
+    limit: int = Query(200, ge=1, le=500),
+) -> Dict[str, Any]:
+    """Every conversation in one profile, collapsed to one row each.
+
+    ``session.list`` EXCLUDES child sessions (``SessionQuery.include_children`` is
+    False by default), and that is where a long conversation ends up: a compaction
+    continues the conversation in a new CHILD row. So the RPC's page shrinks as a
+    profile is used — 6 rows against hundreds in profile-j's store, 81 against hundreds in
+    profile-h's (the user, 2026-12-03: "conversations still missing on some profiles").
+
+    This reads the same store with children INCLUDED and then collapses each chain
+    to its TIP, so a conversation appears once, wearing its newest title, preview
+    and activity. Two rows are the same conversation when the child repeats the
+    parent's title — a compaction keeps the name; a BRANCH does not (it is titled
+    "<parent> #2"), which is why a branch survives as its own row.
+
+    Read-only, public ``SessionDB`` API, same deny-list as every other human-facing
+    listing.
+    """
+    db = None
+    try:
+        db = _store(profile)
+    except Exception as exc:  # unknown profile, unreadable store, ...
+        return {"error": f"{type(exc).__name__}: {exc}", "profile": profile, "sessions": []}
+    if db is None:
+        return {"profile": profile, "count": 0, "sessions": []}
+
+    try:
+        rows: List[Dict[str, Any]] = db.list_sessions_rich(
+            limit=max(limit * 3, 300),
+            order_by_last_active=True,
+            compact_rows=True,
+            include_hidden=True,
+            include_children=True,
+        )
+    except Exception as exc:  # noqa: BLE001 - a broken store must not 500 the pane
+        return {"error": f"{type(exc).__name__}: {exc}", "profile": profile, "sessions": []}
+    finally:
+        try:
+            db.close()
+        except Exception:
+            pass
+
+    denied = _denied_sources()
+    kept: List[Dict[str, Any]] = []
+    for row in rows:
+        if (row.get("source") or "").strip().lower() in denied:
+            continue
+        if "Bot Chat" in (row.get("title") or ""):
+            continue
+        if row.get("archived"):
+            continue
+        kept.append(row)
+
+    by_id = {row.get("id"): row for row in kept}
+    same_name_parent = {
+        row["id"]: row.get("parent_session_id")
+        for row in kept
+        if row.get("parent_session_id") in by_id
+        and (by_id[row["parent_session_id"]].get("title") or "") == (row.get("title") or "")
+    }
+    superseded = set(same_name_parent.values())
+
+    def titled(row: Dict[str, Any]) -> str:
+        """This row's name, or the nearest ancestor's — a continuation is often
+        untitled (the name lives on the segment the chain began with)."""
+        seen = set()
+        cur = row
+        while cur is not None and cur.get("id") not in seen:
+            seen.add(cur.get("id"))
+            name = (cur.get("title") or "").strip()
+            if name:
+                return name
+            cur = by_id.get(cur.get("parent_session_id"))
+        return ""
+
+    out: List[Dict[str, Any]] = []
+    for row in kept:
+        if row.get("id") in superseded:
+            continue
+        out.append(
+            {
+                "id": row.get("id"),
+                "title": titled(row) or row.get("display_name") or "",
+                "source": row.get("source") or "",
+                "last_active": row.get("last_active") or row.get("last_activity_at"),
+                "started_at": row.get("started_at"),
+                "message_count": row.get("message_count"),
+                "preview": row.get("preview") or "",
+                "hidden": bool(row.get("hidden")),
+                "archived": False,
+            }
+        )
+        if len(out) >= limit:
+            break
+
+    return {"profile": profile, "count": len(out), "sessions": out}
+
+
 @router.get("/search")
 async def search(
     q: str = "",
