@@ -481,7 +481,7 @@ const AVATAR_ROW_SIZE = 17
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.12.6'
+const BUILD = '2.12.7'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 14
@@ -6498,6 +6498,14 @@ async function resolvedMemberRows(profile, ids) {
 async function listProfileSessions(profile, pageSize = SESSIONS_PER_PROFILE) {
   const wanted = wantedSessionIds(profile)
   const page = async limit => {
+    // The backend's answer is COMPLETE (children collapsed), so it wins outright;
+    // the RPC page is the fallback, not the other way round.
+    const complete = await listConversations(profile, limit)
+
+    if (complete) {
+      return { count: complete.length, sessions: complete }
+    }
+
     const res = await host.request('session.list', { include_hidden: true, limit, profile })
     const raw = Array.isArray(res?.sessions) ? res.sessions : []
     return { count: raw.length, sessions: listedSessionRows(raw) }
@@ -6573,6 +6581,60 @@ async function listHiddenSessions(profile) {
   }
 
   return all.filter(session => hidden.has(String(session?.id || '')))
+}
+
+/** Every conversation in one profile — including the ones the RPC cannot name.
+ *
+ *  `session.list` excludes CHILD sessions, and a compaction (or a reset) continues
+ *  a conversation in a child row: the RPC's page therefore SHRINKS as a profile is
+ *  used — 6 rows against 104 in the store for one profile, 81 against 218 for
+ *  another (Pedro, 2026-12-03: "conversations still missing on some profiles").
+ *  The pane's own backend reads the same store with children included and collapses
+ *  each chain to its tip, so every conversation appears exactly once.
+ *
+ *  `null` means "cannot tell" — no backend, a 404, a refusal — and the caller keeps
+ *  the RPC page. A short list must never be read as a complete one.
+ */
+const CONVERSATIONS_TTL_MS = 4000
+const conversationsCache = new Map()
+
+async function listConversations(profile, limit = SESSIONS_FILL_CAP) {
+  const rest = ctxRef?.rest
+
+  if (typeof rest !== 'function') {
+    return null
+  }
+
+  const key = `${profile}:${Number(limit) || SESSIONS_FILL_CAP}`
+  const hit = conversationsCache.get(key)
+
+  if (hit && Date.now() - hit.at < CONVERSATIONS_TTL_MS) {
+    return hit.rows
+  }
+
+  let data
+
+  try {
+    data = await rest(
+      `/conversations?profile=${encodeURIComponent(profile)}&limit=${Number(limit) || SESSIONS_FILL_CAP}`
+    )
+  } catch {
+    return null
+  }
+
+  if (!data || data.error || !Array.isArray(data.sessions)) {
+    return null
+  }
+
+  const rows = data.sessions.filter(
+    session =>
+      !NON_CONVERSATION_SOURCES.has(String(session?.source || '').trim().toLowerCase()) &&
+      !isBotChatSession(session)
+  )
+
+  conversationsCache.set(key, { at: Date.now(), rows })
+
+  return rows
 }
 
 async function listArchivedSessions(profile, limit = 60) {
