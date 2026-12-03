@@ -11077,6 +11077,39 @@ check(
   'the block does not carry the face to the rail'
 )
 
+// ── 2.12.24: the face survives the merge the rail actually draws from ───────
+check(
+  'a folder the profiles know about still wears the face stored for it',
+  (() => {
+    const stored = [{ color: SWATCH_A, icon: 'rocket', id: 'sec-a', image: 'data:image/png;base64,CCC', name: 'Stored' }]
+    // Bot Mode meta carries an id and a name and nothing else - the copy the rail
+    // merges first, and the one that used to win.
+    const fromMeta = [{ id: 'sec-a', name: 'From meta' }]
+    const [merged] = __internals.withSectionFace(fromMeta, stored)
+
+    return (
+      merged.id === 'sec-a' &&
+      merged.name === 'From meta' &&
+      merged.color === SWATCH_A &&
+      merged.icon === 'rocket' &&
+      merged.image === 'data:image/png;base64,CCC'
+    )
+  })(),
+  'the meta-derived copy still wins and drops the face'
+)
+
+check(
+  'a folder only the store knows keeps its own name',
+  (() => {
+    const [merged] = __internals.withSectionFace([{ id: 'sec-b', name: '' }], [
+      { color: SWATCH_B, id: 'sec-b', name: 'Store name' }
+    ])
+
+    return merged.name === 'Store name' && merged.color === SWATCH_B
+  })(),
+  'an empty meta name hid the stored folder name'
+)
+
 console.log(`\n${results.length - failedNow.length}/${results.length} passed`)
 
 process.exit(failedNow.length ? 1 : 0)
