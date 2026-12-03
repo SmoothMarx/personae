@@ -636,7 +636,10 @@ check(
 
 // The load guard: a profile that has not moved must not be re-read on the next
 // tick. Two extra polls of an unchanged roster may not add a single row read.
-const zuluReads = () => h.sessions.calls.filter(call => call.options?.profile === 'zulu').length
+// The dot sweep is a `session.list` per profile now (see fetchRoster): count the
+// RPC it actually makes, not the host door it used to use.
+const zuluReads = () =>
+  h.requests.filter(call => call.method === 'session.list' && call.params?.profile === 'zulu').length
 const readsBefore = zuluReads()
 
 await rosterQuery.queryFn()
@@ -10456,18 +10459,41 @@ check(
     JSON.stringify(__internals.railDragTarget({ clientY: 135, name: 'a', under: disc('b', 100) })) ===
       '{"before":false,"name":"b"}'
   )
-  check('a drag over the held disc itself means nothing', __internals.railDragTarget({ clientY: 110, name: 'a', under: disc('a', 100) }) === null)
+  check(
+    'a drag over the held disc itself means nothing',
+    __internals.railDragTarget({ clientY: 110, token: 'profile:a', under: disc('a', 100) }) === null
+  )
   check(
     'a drag over a GROUP HEAD means "file me into it" — a different verb, not a re-order',
     JSON.stringify(
       __internals.railDragTarget({
         clientY: 0,
-        name: 'a',
+        token: 'profile:a',
         under: el({ '[data-rail-group]': { 'data-rail-group': 'sec-1' } }, { height: 0, top: 0 })
       })
     ) === '{"groupId":"sec-1"}'
   )
-  check('a drag over empty space means nothing', __internals.railDragTarget({ clientY: 0, name: 'a', under: null }) === null)
+  check('a drag over empty space means nothing', __internals.railDragTarget({ clientY: 0, token: 'profile:a', under: null }) === null)
+  // A FOLDER dragged over another folder re-orders the sections instead: same
+  // gesture, a second verb (Pedro, 2026-12-03: "allow the re-sorting of folders").
+  check(
+    'a FOLDER dragged over another folder means re-order, and the half it points at',
+    JSON.stringify(
+      __internals.railDragTarget({
+        clientY: 30,
+        token: 'group:sec-2',
+        under: el({ '[data-rail-group]': { 'data-rail-group': 'sec-1' } }, { height: 100, top: 0 })
+      })
+    ) === '{"before":true,"sectionId":"sec-1"}'
+  )
+  check(
+    'a folder dropped on ITSELF means nothing',
+    __internals.railDragTarget({
+      clientY: 10,
+      token: 'group:sec-1',
+      under: el({ '[data-rail-group]': { 'data-rail-group': 'sec-1' } }, { height: 100, top: 0 })
+    }) === null
+  )
 }
 
 check(
@@ -10620,7 +10646,9 @@ check(
     const src = readFileSync(new URL('./plugin.js', import.meta.url), 'utf8')
 
     // both cells: the rail disc AND the roster row's lead dot
-    return (src.match(/rollup\??\.pulse && rollup\.state === 'idle' && 'animate-pulse'/g) || []).length === 2 &&
+    // THREE cells carry it now: the profile disc, the roster row's lead dot and
+    // the folder head (Pedro, 2026-12-03: "add a status dot to the folders").
+    return (src.match(/rollup\??\.pulse && rollup\.state === 'idle' && 'animate-pulse'/g) || []).length === 3 &&
       /pulse: counts\.working > 0/.test(src)
   })()
 )
@@ -10641,21 +10669,47 @@ check(
 
 check(
   'the gap opens AHEAD of the disc whose top half is hovered',
-  __internals.railGapBefore({ held: 'a', order: ['x', 'y', 'z'], over: { before: true, name: 'y' } }) === 'y'
+  __internals.railGapBefore({
+    held: 'profile:a',
+    order: ['profile:x', 'profile:y', 'profile:z'],
+    over: { before: true, name: 'y' }
+  }) === 'profile:y'
 )
 check(
   '…and ahead of the NEXT disc when the bottom half is hovered',
   (() => {
-    const gap = __internals.railGapBefore({ held: 'a', order: ['x', 'y', 'z'], over: { before: false, name: 'y' } })
+    const gap = __internals.railGapBefore({
+      held: 'profile:a',
+      order: ['profile:x', 'profile:y', 'profile:z'],
+      over: { before: false, name: 'y' }
+    })
 
-    return gap === 'z'
+    return gap === 'profile:z'
   })(),
-  String(__internals.railGapBefore({ held: 'a', order: ['x', 'y', 'z'], over: { before: false, name: 'y' } }))
+  String(
+    __internals.railGapBefore({
+      held: 'profile:a',
+      order: ['profile:x', 'profile:y', 'profile:z'],
+      over: { before: false, name: 'y' }
+    })
+  )
 )
 check(
   'hovering the last disc from below opens NO gap (it lands at the end), and an idle rail opens none',
-  __internals.railGapBefore({ held: 'a', order: ['x', 'y'], over: { before: false, name: 'y' } }) === null &&
-    __internals.railGapBefore({ held: '', order: ['x', 'y'], over: { before: true, name: 'y' } }) === null
+  __internals.railGapBefore({ held: 'profile:a', order: ['profile:x', 'profile:y'], over: { before: false, name: 'y' } }) === null &&
+    __internals.railGapBefore({ held: '', order: ['profile:x', 'profile:y'], over: { before: true, name: 'y' } }) === null &&
+    // A folder's own gap: the folder column animates the same way.
+    __internals.railGapBefore({
+      held: 'group:sec-2',
+      order: ['group:sec-1', 'group:sec-3'],
+      over: { before: true, sectionId: 'sec-3' }
+    }) === 'group:sec-3' &&
+    // A profile dropped ON a folder files instead: no insertion slot.
+    __internals.railGapBefore({
+      held: 'profile:a',
+      order: ['profile:a'],
+      over: { groupId: 'sec-1' }
+    }) === null
 )
 
 const failedNow = results.filter(r => !r.ok)
@@ -10705,6 +10759,84 @@ const failedNow = results.filter(r => !r.ok)
     JSON.stringify(fallbackRows.map(row => row.id))
   )
 }
+
+
+// ── 2.12.9: the folders carry a light, the sections fold, the rail animates both
+check(
+  'a folder paints the MOST URGENT light inside it, and sums what is inside',
+  (() => {
+    const folder = __internals.folderRollup(
+      [{ name: 'a' }, { name: 'b' }, { name: 'c' }],
+      {
+        a: { counts: { 'needs-input': 0, unread: 2, working: 0 }, count: 2, pulse: false, state: 'unread' },
+        b: { counts: { 'needs-input': 1, unread: 0, working: 3 }, count: 1, pulse: true, state: 'needs-input' },
+        c: { counts: { 'needs-input': 0, unread: 0, working: 1 }, count: 0, pulse: true, state: 'idle' }
+      }
+    )
+
+    return (
+      folder.state === 'needs-input' &&
+      folder.count === 3 &&
+      folder.pulse === true &&
+      folder.counts.unread === 2 &&
+      // …and an empty folder is quiet rather than missing.
+      __internals.folderRollup([], {}).state === 'idle'
+    )
+  })()
+)
+
+check(
+  'a section folds and unfolds, and the fold is keyed to its own list or box',
+  (() => {
+    __internals.$bucketFolds.set({})
+    __internals.toggleBucketFold('read', null)
+    const listFolded = __internals.bucketFolded(__internals.$bucketFolds.get(), 'read', null)
+    const boxFolded = __internals.bucketFolded(__internals.$bucketFolds.get(), 'read', 'box-1')
+    __internals.toggleBucketFold('read', null)
+
+    return listFolded === true && boxFolded === false && __internals.bucketFolded(__internals.$bucketFolds.get(), 'read', null) === false
+  })()
+)
+
+check(
+  'the rail’s slots are profiles AND folders, in draw order, folded members left out',
+  (() => {
+    const slots = __internals.railSlots([
+      { id: 'sec-1', kind: 'group', name: 'Work', rows: [{ name: 'zulu' }], collapsed: false },
+      { id: 'sec-2', kind: 'group', name: 'Shut', rows: [{ name: 'lima' }], collapsed: true },
+      { kind: 'profile', row: { name: 'matt' } }
+    ])
+
+    return slots.join('|') === 'group:sec-1|profile:zulu|group:sec-2|profile:matt'
+  })()
+)
+
+check(
+  'a pinned session is drawn before a merely unread one',
+  (() => {
+    const items = __internals.flatSessionItems({
+      byProfile: {
+        zulu: [
+          { id: 'pin', last_active: 100, pinned: true, title: 'Pinned' },
+          { id: 'fresh', last_active: 900, title: 'Fresh' }
+        ]
+      },
+      focusedId: '',
+      groups: {},
+      hidden: {},
+      links: {},
+      profiles: ['zulu'],
+      released: {},
+      revealed: true,
+      searching: false,
+      seen: {},
+      states: { pin: 'unread', fresh: 'unread' }
+    })
+    const order = items.filter(item => item.kind !== 'group').map(item => item.session?.id)
+
+    return order[0] === 'pin'
+  })()
+)
 
 console.log(`\n${results.length - failedNow.length}/${results.length} passed`)
 
