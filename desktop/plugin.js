@@ -441,6 +441,52 @@ const SEARCH_KEY = [ID, 'search']
 /** Sections live HERE, not in `ui_meta.sectionId` — the Bots pane owns that
  *  field and two writers would race for it. Same idea, own drawer. */
 const SECTIONS_KEY = 'messenger-sections-v1'
+
+/** Glyphs a folder may wear. Every name is in @vscode/codicons — a name the font
+ *  does not carry draws NOTHING, which would leave a folder with a blank face. */
+const FOLDER_ICONS = [
+  'archive',
+  'beaker',
+  'book',
+  'briefcase',
+  'bug',
+  'calendar',
+  'camera',
+  'chat',
+  'chip',
+  'cloud',
+  'code',
+  'comment-discussion',
+  'dashboard',
+  'database',
+  'flame',
+  'gear',
+  'gift',
+  'globe',
+  'heart',
+  'home',
+  'law',
+  'lightbulb',
+  'lock',
+  'mail',
+  'map',
+  'microscope',
+  'music',
+  'note',
+  'package',
+  'paintcan',
+  'person',
+  'pie-chart',
+  'rocket',
+  'shield',
+  'star',
+  'tag',
+  'target',
+  'terminal',
+  'tools',
+  'trophy',
+  'zap'
+]
 const TOASTS_KEY = 'messenger-activity-toasts'
 /** Session NAME colors: `{profile: {sessionId: '#rrggbb'}}` — the pane's own
  *  copy of the override it writes to CORE. A swatch writes the app's real store
@@ -506,7 +552,7 @@ const AVATAR_ROW_SIZE = 17
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.12.22'
+const BUILD = '2.12.23'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 14
@@ -3125,7 +3171,23 @@ function normalizeSections(raw) {
     }
 
     seen.add(id)
-    sections.push({ id, name })
+    // A folder's FACE, not just its name (Pedro, 2026-12-03: "copy the modal used
+    // for editing profile and apply it to folders, so that the user may pick an
+    // icon or upload an image and color for that folder"). Each field is
+    // validated against the thing that will draw it: a palette colour, a glyph
+    // the codicon font carries, a data URL. Anything else is dropped, so a
+    // hand-edited store cannot paint a folder invisible.
+    const color = PROFILE_SWATCHES.includes(String(entry?.color || '')) ? String(entry.color) : ''
+    const icon = FOLDER_ICONS.includes(String(entry?.icon || '')) ? String(entry.icon) : ''
+    const image = /^data:image\//.test(String(entry?.image || '')) ? String(entry.image) : ''
+
+    sections.push({
+      ...(color ? { color } : {}),
+      ...(icon ? { icon } : {}),
+      ...(image ? { image } : {}),
+      id,
+      name
+    })
   }
 
   const members = {}
@@ -3491,6 +3553,64 @@ function createSection(name) {
   setSections({ ...current, sections: [...current.sections, { id, name: clean }] })
 
   return id
+}
+
+/** One writer for a folder's FACE — name, colour, glyph, picture. Renaming stays
+ *  its own verb because the heading's rename field calls it directly. */
+function updateSection(id, patch) {
+  const current = $sections.get()
+  const target = current.sections.find(section => section.id === id)
+
+  if (!target) {
+    return
+  }
+
+  const next = { ...target }
+
+  if (patch && 'name' in patch) {
+    const clean = String(patch.name || '').trim()
+
+    if (clean) {
+      next.name = clean
+    }
+  }
+
+  if (patch && 'color' in patch) {
+    const color = PROFILE_SWATCHES.includes(String(patch.color || '')) ? String(patch.color) : ''
+
+    if (color) {
+      next.color = color
+    } else {
+      delete next.color
+    }
+  }
+
+  if (patch && 'icon' in patch) {
+    const icon = FOLDER_ICONS.includes(String(patch.icon || '')) ? String(patch.icon) : ''
+
+    if (icon) {
+      next.icon = icon
+    } else {
+      delete next.icon
+    }
+  }
+
+  if (patch && 'image' in patch) {
+    const image = /^data:image\//.test(String(patch.image || '')) ? String(patch.image) : ''
+
+    if (image) {
+      next.image = image
+    } else {
+      delete next.image
+    }
+  }
+
+  setSections({
+    ...current,
+    sections: current.sections.map(section => (section.id === id ? next : section))
+  })
+
+  return next
 }
 
 function renameSection(id, name) {
@@ -9117,7 +9237,11 @@ function railBlocks({ collapsed, filed, order, rows, sections }) {
       id,
       kind: 'group',
       name: String(section.name || ''),
-      rows: lists.get(id) || []
+      rows: lists.get(id) || [],
+      // the folder's FACE travels with the block (see the edit dialog)
+      ...(section.color ? { color: String(section.color) } : {}),
+      ...(section.icon ? { icon: String(section.icon) } : {}),
+      ...(section.image ? { image: String(section.image) } : {})
     })
   }
 
@@ -9189,19 +9313,22 @@ function pourOutMembers(container, sectionIds) {
         // swings further than the bottom, so the card ROTATES out of the deck.
         {
           opacity: 0,
-          transform: 'translateY(-26px) scale(0.72) rotate(-7deg)',
+          transform: 'translateY(-22px) scale(0.8) rotate(-6deg)',
           transformOrigin: '50% 0%'
         },
-        // Part-way out, still behind its neighbour, straightening up.
-        { opacity: 1, transform: 'translateY(-8px) scale(0.94) rotate(-1.5deg)', offset: 0.55, transformOrigin: '50% 0%' },
+        // Part-way out, still behind its neighbour, straightening up. The offset
+        // sits past the middle so most of the travel is the long, easing part —
+        // the card is already moving before it snaps into its slot.
+        { opacity: 1, transform: 'translateY(-7px) scale(0.96) rotate(-1deg)', offset: 0.6, transformOrigin: '50% 0%' },
         { opacity: 1, transform: 'none', transformOrigin: '50% 0%' }
       ],
       {
         // Dealt from the folder's mouth downwards; capped so a big folder is a
-        // riffle, not a slideshow.
-        delay: Math.min(index * 34, 240),
-        duration: 300,
-        easing: 'cubic-bezier(.2, .9, .25, 1)',
+        // riffle, not a slideshow. Slow, and on a symmetric curve: Pedro,
+        // 2026-12-03: "slow it down a bit, so it's a bit smoother in transition".
+        delay: Math.min(index * 48, 340),
+        duration: 460,
+        easing: 'cubic-bezier(.32, .72, .3, 1)',
         fill: 'both'
       }
     )
@@ -9212,6 +9339,7 @@ function ProfileRail({
   blocks,
   dots,
   onEditProfile,
+  onEditGroup,
   onFileInto,
   onMove,
   onNewGroup,
@@ -9598,6 +9726,14 @@ function ProfileRail({
                 },
                 title: railTitle(`${block.name} (${block.count})`, rollup, t),
                 type: 'button',
+                ...(onEditGroup
+                  ? {
+                      onContextMenu: event => {
+                        event.preventDefault()
+                        onEditGroup(block)
+                      }
+                    }
+                  : {}),
                 children: [
                   jsxs(
                     'span',
@@ -9612,11 +9748,26 @@ function ProfileRail({
                             className: 'flex items-center justify-center text-(--ui-text-secondary)',
                             style: {
                               borderRadius: AVATAR_RADIUS,
-                              background: 'var(--chrome-action-hover)',
+                              // A picture wins, then the picked colour, then the
+                              // app's own hover grey. The face is the same square
+                              // a profile disc is, so a folder sits in the column.
+                              background: block.image
+                                ? undefined
+                                : block.color || 'var(--chrome-action-hover)',
+                              backgroundImage: block.image ? `url(${block.image})` : undefined,
+                              backgroundPosition: 'center',
+                              backgroundSize: 'cover',
+                              color: block.color && !block.image ? '#fff' : undefined,
                               height: RAIL_FACE,
                               width: RAIL_FACE
                             },
-                            children: jsx(Codicon, { name: block.collapsed ? 'folder' : 'folder-opened' }, 'glyph')
+                            children: block.image
+                              ? null
+                              : jsx(
+                                  Codicon,
+                                  { name: block.icon || (block.collapsed ? 'folder' : 'folder-opened') },
+                                  'glyph'
+                                )
                           },
                           'face'
                         ),
@@ -10999,7 +11150,7 @@ function DragGrip({ label, onStart }) {
  *  three dot menu should be identical". The section heading had only a kebab, so
  *  right-clicking a group did nothing at all — now both ways in open the same
  *  list, in the same order. */
-function sectionMenuEntries({ active, index, onAdd, onDelete, onMove, onRename, onSort, scopeCount }) {
+function sectionMenuEntries({ active, index, onAdd, onDelete, onEdit, onMove, onRename, onSort, scopeCount }) {
   const entries = SORT_MODES.map(mode => ({
     children: [
       // The SDK exports the menu family with no checkbox item, so the active
@@ -11021,6 +11172,7 @@ function sectionMenuEntries({ active, index, onAdd, onDelete, onMove, onRename, 
     { disabled: index >= scopeCount - 1, key: 'down', label: 'Move down', onSelect: () => onMove(1) },
     { key: 'add', label: 'Add profiles…', onSelect: onAdd, separatorBefore: true },
     { key: 'rename', label: 'Rename…', onSelect: onRename },
+    { key: 'edit', label: 'Edit folder…', onSelect: onEdit },
     // Deleting a group never deletes anything inside it (see deleteSection) —
     // its profiles fall back to Unassigned — but it is the verb that takes a
     // heading away, so it wears the same destructive dress the session delete
@@ -11049,6 +11201,7 @@ function SectionHeading({
   onAddProfiles,
   onDelete,
   onDragStart,
+  onEditGroup,
   onMove,
   onRename,
   onSort,
@@ -11061,6 +11214,7 @@ function SectionHeading({
     index,
     onAdd: () => onAddProfiles(block),
     onDelete: () => onDelete(block),
+    onEdit: () => onEditGroup?.(block),
     onMove,
     onRename: () => onRename(block),
     onSort,
@@ -14816,6 +14970,227 @@ function EditProfileDialog({ onClose, open, queryClient, row }) {
   })
 }
 
+/** A folder's editor, in the profile editor's shape: a name, a picture, a grid of
+ *  glyphs, and the app's own colour swatches with the clear row
+ *  (Pedro, 2026-12-03: "copy the modal used for editing profile and apply it to
+ *  folders, so that the user may pick an icon or upload an image and color for
+ *  that folder").
+ *
+ *  A picture is DOWNSCALED here, before it is stored: a folder lives in this
+ *  pane's own preferences document (`messenger-sections-v1`), not in a gateway
+ *  asset store, so a phone photo would sit in the user's settings at 3MB a shot.
+ *  128px webp is under ~15KB and is all a 34px rail face can show anyway. */
+async function readFolderPicture(file, size = 128) {
+  const raw = await readAsDataUrl(file)
+
+  try {
+    const image = await new Promise((resolve, reject) => {
+      const node = new Image()
+
+      node.onload = () => resolve(node)
+      node.onerror = () => reject(new Error('Could not read that image'))
+      node.src = raw
+    })
+
+    const canvas = document.createElement('canvas')
+    const side = Math.min(size, Math.max(image.width, image.height))
+
+    canvas.width = side
+    canvas.height = side
+
+    const context = canvas.getContext('2d')
+    const ratio = Math.min(side / image.width, side / image.height)
+    const width = Math.max(1, Math.round(image.width * ratio))
+    const height = Math.max(1, Math.round(image.height * ratio))
+
+    context.drawImage(image, (side - width) / 2, (side - height) / 2, width, height)
+
+    const shrunk = canvas.toDataURL('image/webp', 0.86)
+
+    return /^data:image\//.test(shrunk) ? shrunk : raw
+  } catch {
+    // No canvas (a headless render), or an image the decoder refused: keep the
+    // bytes the user chose rather than losing the picture.
+    return raw
+  }
+}
+
+function EditFolderDialog({ onClose, open, section }) {
+  const target = section || null
+  const [title, setTitle] = useState('')
+  const [color, setColor] = useState(null)
+  const [icon, setIcon] = useState('')
+  const [image, setImage] = useState(null)
+  const [note, setNote] = useState('')
+  const fileRef = useRef(null)
+  // Seeded on every OPEN edge, during render — the same rule the profile editor
+  // uses, so a cancelled edit never leaks into the next folder.
+  const seed = `${target?.id || ''}:${open ? 'open' : 'closed'}`
+  const [seeded, setSeeded] = useState('')
+
+  if (seed !== seeded) {
+    setSeeded(seed)
+
+    if (open && target) {
+      setTitle(String(target.name || ''))
+      setColor(target.color || null)
+      setIcon(String(target.icon || ''))
+      setImage(target.image || null)
+      setNote('')
+    }
+  }
+
+  if (!target) {
+    return null
+  }
+
+  const save = () => {
+    if (!String(title).trim()) {
+      setNote('A folder needs a name')
+
+      return
+    }
+
+    updateSection(target.id, { color, icon, image, name: title })
+    onClose?.()
+  }
+
+  const pickFile = async event => {
+    const file = event?.target?.files?.[0]
+
+    if (!file) {
+      return
+    }
+
+    try {
+      setImage(await readFolderPicture(file))
+      setNote('')
+    } catch (error) {
+      setNote(String(error?.message || error || 'Could not read that file'))
+    }
+  }
+
+  return jsx(Dialog, {
+    onOpenChange: value => !value && onClose?.(),
+    open,
+    children: jsx(DialogContent, {
+      className: 'max-w-sm',
+      children: jsxs('div', {
+        className: 'grid gap-3',
+        children: [
+          jsxs(DialogHeader, {
+            children: [
+              jsx(DialogTitle, { className: 'truncate text-sm', children: 'Edit folder' }),
+              jsx(DialogDescription, { className: 'text-xs', children: String(target.name || '') })
+            ]
+          }),
+          jsxs('div', {
+            className: 'flex items-center',
+            children: [
+              jsx('div', {
+                style: {
+                  background: image ? undefined : color || 'var(--chrome-action-hover)',
+                  backgroundImage: image ? `url(${image})` : undefined,
+                  backgroundPosition: 'center',
+                  backgroundSize: 'cover',
+                  borderRadius: AVATAR_RADIUS,
+                  color: color && !image ? '#fff' : 'var(--ui-text-secondary)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  height: 40,
+                  marginRight: 8,
+                  width: 40
+                },
+                children: image ? null : jsx(Codicon, { name: icon || 'folder' }, 'glyph')
+              }),
+              jsx(Input, {
+                onChange: event => setTitle(event?.target?.value ?? ''),
+                placeholder: 'Folder name',
+                value: title
+              })
+            ]
+          }),
+          // The GLYPH grid: pick a face for the folder, or none (the folder icon).
+          jsx('div', {
+            // inline, not `grid-cols-10`: an arbitrary column count is not in the
+            // app's compiled stylesheet (the class-token check says so).
+            style: { display: 'grid', gap: 4, gridTemplateColumns: 'repeat(10, minmax(0, 1fr))' },
+            children: FOLDER_ICONS.map(name =>
+              jsx(
+                Button,
+                {
+                  'aria-label': name,
+                  'aria-pressed': icon === name ? 'true' : 'false',
+                  className: cn(
+                    'flex items-center justify-center rounded-md p-1',
+                    icon === name ? 'bg-(--ui-accent) text-white' : 'text-(--ui-text-secondary) hover:bg-(--chrome-action-hover)'
+                  ),
+                  onClick: () => setIcon(icon === name ? '' : name),
+                  size: 'icon-xs',
+                  type: 'button',
+                  variant: 'ghost',
+                  children: jsx(Codicon, { name })
+                },
+                `icon-${name}`
+              )
+            )
+          }),
+          // The fill: the same swatches the profile editor and the group headers
+          // use, clear row included.
+          jsx(ColorSwatches, {
+            clearLabel: 'No fill',
+            onChange: value => setColor(value || null),
+            swatches: PROFILE_SWATCHES,
+            value: color
+          }),
+          jsxs('div', {
+            className: 'flex items-center',
+            children: [
+              jsx('input', {
+                accept: 'image/png,image/jpeg,image/webp',
+                onChange: pickFile,
+                ref: fileRef,
+                style: { display: 'none' },
+                type: 'file'
+              }),
+              jsx(Button, {
+                onClick: () => fileRef.current?.click?.(),
+                size: 'sm',
+                type: 'button',
+                variant: 'outline',
+                children: 'Choose picture'
+              }),
+              image
+                ? jsx(Button, {
+                    onClick: () => setImage(null),
+                    size: 'sm',
+                    type: 'button',
+                    variant: 'ghost',
+                    children: 'Remove picture'
+                  })
+                : null
+            ]
+          }),
+          note
+            ? jsx('p', {
+                className: 'text-xs',
+                style: { color: 'var(--destructive, #e5484d)' },
+                children: note
+              })
+            : null,
+          jsxs(DialogFooter, {
+            children: [
+              jsx(Button, { onClick: onClose, size: 'sm', type: 'button', variant: 'ghost', children: 'Cancel' }),
+              jsx(Button, { onClick: save, size: 'sm', type: 'button', children: 'Save' })
+            ]
+          })
+        ]
+      })
+    })
+  })
+}
+
 function MessengerPane() {
   // ONE pane, two bodies, switched IN PLACE by the toolbar's view button (see
   // `$paneView`): the roster (this plugin's own view since the beginning) and
@@ -14867,6 +15242,10 @@ function MessengerPane() {
   // The row whose Edit profile dialog is open (the ROW, not its name: the
   // dialog needs the document it is editing).
   const [editingProfileRow, setEditingProfileRow] = useState(null)
+  // The folder being edited — the same `$sections` object the rail and the roster
+  // headings draw, so one dialog serves both surfaces.
+  const [editingFolderId, setEditingFolderId] = useState('')
+  const editingFolder = ($sections.get().sections || []).find(section => section.id === editingFolderId) || null
   // The group whose "Add profiles…" picker is open, or null.
   const [adding, setAdding] = useState(null)
   // P11 select mode — transient by design (see the note above sessionKey).
@@ -15510,6 +15889,9 @@ function MessengerPane() {
                       dropTarget: dropAt?.group === block.id,
                       onDelete: target => deleteSection(target.id),
                       onDragStart: startDrag,
+                      // The folder's face: one dialog, shared with the rail's
+                      // right-click on the same folder.
+                      onEditGroup: target => setEditingFolderId(String(target.id)),
                       onMove: delta => moveSection(block.id, delta),
                       onRename: target => {
                         setCreating(false)
@@ -15850,6 +16232,7 @@ function MessengerPane() {
           }),
           dots: profileDots,
           onEditProfile: setEditingProfileRow,
+          onEditGroup: block => setEditingFolderId(String(block.id)),
           onFileInto: (name, sectionId) => moveToSection([name], sectionId),
           onToggleGroup: id => toggleCollapsed(id),
           // The rail's own order: the store first, then everything the store has
@@ -16099,7 +16482,8 @@ function MessengerPane() {
         'add-profiles'
       ),
       jsx(
-        EditProfileDialog,
+        EditFolderDialog,
+  EditProfileDialog,
         {
           onClose: () => setEditingProfileRow(null),
           open: Boolean(editingProfileRow),
@@ -16107,6 +16491,15 @@ function MessengerPane() {
           row: editingProfileRow
         },
         'edit-profile-dialog'
+      ),
+      jsx(
+        EditFolderDialog,
+        {
+          onClose: () => setEditingFolderId(''),
+          open: Boolean(editingFolder),
+          section: editingFolder
+        },
+        'edit-folder-dialog'
       ),
       jsxs('div', {
         className: 'flex min-w-0 items-center gap-1 px-2.5 pb-1.5',
@@ -16694,7 +17087,11 @@ export const __internals = {
   groupRows,
   moveSection,
   nextRunOverdueMs,
+  FOLDER_ICONS,
+  PROFILE_SWATCHES,
   normalizeSections,
+  setSections,
+  updateSection,
   applySessionOrder,
   nextSessionIds,
   placeNames,
