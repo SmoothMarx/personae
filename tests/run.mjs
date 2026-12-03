@@ -9246,9 +9246,12 @@ h.rest.byProfile = {}
   const flatMarkup = render()
 
   check(
-    'the flat list asks for EVERY profile, at the flat page size',
+    // FLAT_FETCH is the fill cap now, not 60: the flat list is a statement about
+    // the WHOLE set, and a per-profile page of sixty was what "still missing
+    // sessions" meant (Pedro, 2026-12-03).
+    'the flat list asks EVERY profile for everything one page can hold',
     (h.queries.filter(q => (q.queryKey || [])[1] === 'sessions').pop()?.queryKey || []).join('|') ===
-      'personae|sessions|default|zulu|60',
+      'personae|sessions|default|zulu|500',
     JSON.stringify(h.queries.filter(q => (q.queryKey || [])[1] === 'sessions').pop()?.queryKey)
   )
 
@@ -9721,10 +9724,12 @@ h.rest.byProfile = {}
   const capped = render()
 
   check(
-    'fifty rows, then a DOOR to the rest',
-    (capped.match(/data-session="m-/g) || []).length === 50 &&
-      capped.includes('data-show-more="10"') &&
-      capped.includes('Show more (10)'),
+    // SUPERSEDED (2.12.12): the flat list used to stop at fifty and offer a door.
+    // "All" now draws every row it fetched — the page cap belongs to the roster's
+    // inline ten, not to this view.
+    'the flat list draws EVERY row it fetched, with no page cap',
+    (capped.match(/data-session="m-/g) || []).length === 60 &&
+      !capped.includes('data-show-more='),
     `${(capped.match(/data-session="m-/g) || []).length} rows · ${capped.match(/data-show-more="[^"]*"/g)?.join(' ')}`
   )
 
