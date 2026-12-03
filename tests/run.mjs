@@ -10992,10 +10992,89 @@ check(
   'the open is a dealt deck: pivoted cards, staggered, quiet when asked',
   /pourOutMembers\(railRef\.current, opened\)/.test(SRC) &&
     /node\.animate\?\.\(/.test(SRC) &&
-    /delay: Math\.min\(index \* 34, 240\)/.test(SRC) &&
+    /delay: Math\.min\(index \* 48, 340\)/.test(SRC) &&
+    /duration: 460/.test(SRC) &&
     /prefers-reduced-motion: reduce/.test(SRC) &&
     SRC.includes("'data-rail-member-index'"),
   'no staggered Web Animation wired to the folder open'
+)
+
+// ── 2.12.23: a folder has a face — colour, glyph, picture ───────────────────
+const SWATCH_A = __internals.PROFILE_SWATCHES[0]
+const SWATCH_B = __internals.PROFILE_SWATCHES[4]
+
+check(
+  'a folder keeps a valid face and drops a hand-edited one',
+  (() => {
+    const kept = __internals.normalizeSections({
+      members: {},
+      sections: [
+        { color: SWATCH_A, icon: 'rocket', id: 'sec-a', image: 'data:image/webp;base64,AAA', name: 'A' },
+        { color: 'red', icon: 'not-a-glyph', id: 'sec-b', image: 'javascript:alert(1)', name: 'B' }
+      ]
+    })
+    const [a, b] = kept.sections
+
+    return (
+      a.color === SWATCH_A && a.icon === 'rocket' && a.image === 'data:image/webp;base64,AAA' &&
+      b.color === undefined && b.icon === undefined && b.image === undefined &&
+      __internals.FOLDER_ICONS.includes('rocket')
+    )
+  })(),
+  'the folder face is not validated on the way in'
+)
+
+check(
+  'the folder face is written whole, cleared back to nothing, and the name survives',
+  (() => {
+    __internals.setSections({ members: {}, sections: [{ id: 'sec-face', name: 'Face' }] })
+
+    const written = __internals.updateSection('sec-face', {
+      color: SWATCH_B,
+      icon: 'bug',
+      image: 'data:image/png;base64,BBB',
+      name: 'Renamed'
+    })
+    const cleared = __internals.updateSection('sec-face', { color: '', icon: '', image: '' })
+    const stored = (__internals.$sectionsForTest ? __internals.$sectionsForTest() : null) || null
+
+    return (
+      written.name === 'Renamed' &&
+      written.color === SWATCH_B &&
+      written.icon === 'bug' &&
+      written.image === 'data:image/png;base64,BBB' &&
+      cleared.color === undefined &&
+      cleared.icon === undefined &&
+      cleared.image === undefined &&
+      cleared.name === 'Renamed'
+    )
+  })(),
+  'updateSection does not write or clear the face'
+)
+
+check(
+  'the rail block carries the face, and the rail paints it',
+  (() => {
+    const block = __internals.railBlocks({
+      collapsed: [],
+      filed: {},
+      order: [],
+      rows: [],
+      sections: [{ color: SWATCH_A, icon: 'rocket', id: 'sec-x', name: 'X' }]
+    })[0]
+    const shipped = readFileSync(new URL('./plugin.js', import.meta.url), 'utf8')
+
+    return (
+      block.name === 'X' &&
+      block.color === SWATCH_A &&
+      block.icon === 'rocket' &&
+      // picture first, then the picked colour, then the app's own grey
+      shipped.includes('backgroundImage: block.image ? `url(${block.image})` : undefined') &&
+      shipped.includes("block.icon || (block.collapsed ? 'folder' : 'folder-opened')") &&
+      shipped.includes("'Edit folder…'")
+    )
+  })(),
+  'the block does not carry the face to the rail'
 )
 
 console.log(`\n${results.length - failedNow.length}/${results.length} passed`)
