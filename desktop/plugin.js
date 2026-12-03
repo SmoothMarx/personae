@@ -481,7 +481,7 @@ const AVATAR_ROW_SIZE = 17
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.12.10'
+const BUILD = '2.12.11'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 14
@@ -1091,6 +1091,16 @@ function loadPrefs() {
     // longer exists is kept as-is and resolves to "All" at draw time (see the
     // pane), so a profile coming back restores the filter with it.
     $persoProfile.set(normalizePersoProfile(store?.get?.(PROFILE_FILTER_KEY, '')))
+    // The rail's profile order: written by every drag since it existed, never
+    // read back on load — so a restart shuffled the column (Pedro, 2026-12-03:
+    // "profile order inside or outside folders should be saved between sessions").
+    // One order covers both: the same list places a profile inside its folder.
+    $profileOrder.set(normalizeProfileOrder(store?.get?.(PROFILE_ORDER_KEY, [])))
+    // …and the sections' fold state, which had the same write-without-read shape.
+    {
+      const raw = store?.get?.(BUCKET_FOLDS_KEY, {})
+      $bucketFolds.set(raw && typeof raw === 'object' ? raw : {})
+    }
     applyPref(SECTIONS_KEY, store?.get?.(SECTIONS_KEY, EMPTY_SECTIONS))
     // The rail's own folder order (see $railSectionOrder): device-local, like the
     // filter and the view — a column arrangement says nothing about the phone.
@@ -16217,6 +16227,8 @@ export const __internals = {
   $newSessionOpen,
   $profileOrder,
   $settingsOpen,
+  loadPrefs,
+  PROFILE_ORDER_KEY,
   normalizeProfileOrder,
   railBlocks,
   railMenuEntries,
