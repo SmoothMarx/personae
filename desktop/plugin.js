@@ -552,7 +552,7 @@ const AVATAR_ROW_SIZE = 17
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.12.24'
+const BUILD = '2.12.25'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 14
@@ -9773,11 +9773,16 @@ function ProfileRail({
                               // A picture wins, then the picked colour, then the
                               // app's own hover grey. The face is the same square
                               // a profile disc is, so a folder sits in the column.
-                              background: block.image
-                                ? undefined
-                                : block.color || 'var(--chrome-action-hover)',
+                              //
+                              // The face is FILLED: the stored bytes are already a
+                              // square 128px canvas (centre-cropped on the way in,
+                              // see readFolderPicture), and `cover` keeps a raw
+                              // fallback filled too. The picked colour stays behind
+                              // it for the one path that has no canvas at all.
+                              background: block.color || 'var(--chrome-action-hover)',
                               backgroundImage: block.image ? `url(${block.image})` : undefined,
                               backgroundPosition: 'center',
+                              backgroundRepeat: 'no-repeat',
                               backgroundSize: 'cover',
                               color: block.color && !block.image ? '#fff' : undefined,
                               height: RAIL_FACE,
@@ -15014,18 +15019,23 @@ async function readFolderPicture(file, size = 128) {
       node.src = raw
     })
 
+    // FILL the square, never letterbox it: the picture is scaled until it covers
+    // all four edges and the overhang is centre-cropped. A letterboxed image sat
+    // in the middle of the face with transparent bands above and below, which is
+    // exactly what "it's not resizing it to fit the icon" looked like (the user,
+    // 2026-12-03). `Math.max`, so the SHORT side reaches the edge.
     const canvas = document.createElement('canvas')
-    const side = Math.min(size, Math.max(image.width, image.height))
+    const side = Math.max(1, Math.min(256, Math.round(size)))
 
     canvas.width = side
     canvas.height = side
 
     const context = canvas.getContext('2d')
-    const ratio = Math.min(side / image.width, side / image.height)
+    const ratio = Math.max(side / image.width, side / image.height)
     const width = Math.max(1, Math.round(image.width * ratio))
     const height = Math.max(1, Math.round(image.height * ratio))
 
-    context.drawImage(image, (side - width) / 2, (side - height) / 2, width, height)
+    context.drawImage(image, Math.round((side - width) / 2), Math.round((side - height) / 2), width, height)
 
     const shrunk = canvas.toDataURL('image/webp', 0.86)
 
@@ -15111,9 +15121,12 @@ function EditFolderDialog({ onClose, open, section }) {
             children: [
               jsx('div', {
                 style: {
-                  background: image ? undefined : color || 'var(--chrome-action-hover)',
+                  // The SAME rule the rail draws, so what the dialog shows is
+                  // what the folder will look like (filled, colour behind).
+                  background: color || 'var(--chrome-action-hover)',
                   backgroundImage: image ? `url(${image})` : undefined,
                   backgroundPosition: 'center',
+                  backgroundRepeat: 'no-repeat',
                   backgroundSize: 'cover',
                   borderRadius: AVATAR_RADIUS,
                   color: color && !image ? '#fff' : 'var(--ui-text-secondary)',
