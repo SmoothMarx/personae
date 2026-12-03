@@ -493,7 +493,7 @@ const AVATAR_ROW_SIZE = 17
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.12.14'
+const BUILD = '2.12.15'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 14
@@ -6906,13 +6906,19 @@ async function refreshSessions(names, pageSize = SESSIONS_PER_PROFILE) {
     names.map(async name => {
       try {
         return [name, await listProfileSessions(name, pageSize)]
-      } catch {
-        // A profile whose backend is down draws no sessions rather than an
-        // error — but silently drawing nothing reads as data loss, so the pane
-        // names it in the row instead (see $loadFailures).
-        failed.push(name)
+      } catch (error) {
+        // ONE retry, then report WHY. A profile whose read threw drew no sessions
+        // and said nothing, so a busy gateway (33 stores, one page each, every five
+        // seconds) could empty a profile for a poll and leave the user with
+        // "no sessions" and no reason (the user, 2026-12-03: "the profile shows
+        // no sessions for this profile").
+        try {
+          return [name, await listProfileSessions(name, pageSize)]
+        } catch (again) {
+          failed.push({ message: String(again?.message || again || 'unknown error'), name })
 
-        return [name, []]
+          return [name, []]
+        }
       }
     })
   )
@@ -14594,7 +14600,11 @@ function MessengerPane() {
   const view = useValue($listView)
   const toasts = useValue($activityToasts)
   // Which profiles' last load threw — drawn as a note on their own row.
-  const failedProfiles = new Set((useValue($loadFailures) || []).map(String))
+  const loadFailures = useValue($loadFailures) || []
+  const failedProfiles = new Set(loadFailures.map(entry => String(entry?.name ?? entry)))
+  const failedByName = new Map(
+    loadFailures.map(entry => [String(entry?.name ?? entry), String(entry?.message || '')])
+  )
   // The search box and the needle it drives are TWO atoms (see scheduleSearch):
   // the box follows every keystroke, the sweep waits for a pause. `query` is
   // therefore the SETTLED needle, which is what `visibleRows`, the query keys
@@ -15621,9 +15631,14 @@ function MessengerPane() {
             // body: without this the filtered list reads as "loading" forever.
             nothingInProfile
               ? jsx('div', {
-                  className: 'min-w-0 truncate px-2.5 py-1 text-[0.6875rem] text-(--ui-text-quaternary)',
+                  className: 'min-w-0 px-2.5 py-1 text-[0.6875rem] text-(--ui-text-quaternary)',
                   'data-profile-filter-empty': railProfile,
-                  children: t('viewAllEmpty')
+                  // An empty list is an ANSWER, and it must say WHICH one: "read
+                  // zero" and "the read failed" look identical on screen and send
+                  // the user to the wrong place.
+                  children: failedByName.get(String(railProfile))
+                    ? `${railProfile}: ${failedByName.get(String(railProfile))}`
+                    : t('viewAllEmpty')
                 }, 'rail-empty')
               : null,
             jsx(PersoList, {
