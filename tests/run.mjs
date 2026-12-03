@@ -11110,6 +11110,24 @@ check(
   'an empty meta name hid the stored folder name'
 )
 
+// ── 2.12.25: an uploaded picture FILLS the face ─────────────────────────────
+check(
+  'a folder picture is centre-cropped to fill the square, never letterboxed',
+  (() => {
+    const shipped = readFileSync(new URL('./plugin.js', import.meta.url), 'utf8')
+
+    return (
+      // the crop ratio is max() - the SHORT side reaches the edge - and both
+      // offsets are negative, which is what makes it a crop rather than a fit
+      shipped.includes('const ratio = Math.max(side / image.width, side / image.height)') &&
+      shipped.includes('Math.round((side - width) / 2)') &&
+      // and the two surfaces that draw it are filled too
+      (shipped.match(/backgroundSize: 'cover'/g) || []).length >= 3
+    )
+  })(),
+  'the picture would be letterboxed, leaving bands inside the icon'
+)
+
 console.log(`\n${results.length - failedNow.length}/${results.length} passed`)
 
 process.exit(failedNow.length ? 1 : 0)
