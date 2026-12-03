@@ -350,8 +350,34 @@ async def conversations(
             pass
 
     denied = _denied_sources()
+
+    # COLLAPSE FIRST, FILTER SECOND. Chains are built over every row in the store:
+    # filtering first breaks a chain at whatever segment it dropped (a machine-run
+    # segment, an archived one), and the rest of that conversation then re-roots
+    # itself as a second row — visible as the same chat twice.
+    by_id = {row.get("id"): row for row in rows}
+
+    def continues(row: Dict[str, Any]) -> bool:
+        """Is this row the SAME conversation as its parent?
+
+        One marker decides: a BRANCH stamps ``model_config._branched_from`` (core
+        copies the transcript and titles the child "<parent> #2"), so a branch is a
+        new conversation. Everything else that names a parent — a compaction, a
+        reset — is the next SEGMENT of one conversation.
+        """
+        if row.get("parent_session_id") not in by_id:
+            return False
+
+        config = row.get("model_config") or ""
+        return "_branched_from" not in (config if isinstance(config, str) else str(config))
+
+    continuation_parent = {row["id"]: row.get("parent_session_id") for row in rows if continues(row)}
+    superseded = set(continuation_parent.values())
+
     kept: List[Dict[str, Any]] = []
     for row in rows:
+        if row.get("id") in superseded:
+            continue
         if (row.get("source") or "").strip().lower() in denied:
             continue
         if "Bot Chat" in (row.get("title") or ""):
@@ -360,18 +386,20 @@ async def conversations(
             continue
         kept.append(row)
 
-    by_id = {row.get("id"): row for row in kept}
-    same_name_parent = {
-        row["id"]: row.get("parent_session_id")
-        for row in kept
-        if row.get("parent_session_id") in by_id
-        and (by_id[row["parent_session_id"]].get("title") or "") == (row.get("title") or "")
-    }
-    superseded = set(same_name_parent.values())
+    def chain_root(row: Dict[str, Any]) -> str:
+        seen = set()
+        cur = row
+        while cur is not None and cur.get("id") not in seen:
+            seen.add(cur.get("id"))
+            parent = by_id.get(continuation_parent.get(cur.get("id")))
+            if parent is None:
+                return cur.get("id") or ""
+            cur = parent
+        return row.get("id") or ""
 
     def titled(row: Dict[str, Any]) -> str:
-        """This row's name, or the nearest ancestor's — a continuation is often
-        untitled (the name lives on the segment the chain began with)."""
+        """The chain's name: a continuation is often untitled while the segment the
+        conversation began with carries its title."""
         seen = set()
         cur = row
         while cur is not None and cur.get("id") not in seen:
@@ -379,16 +407,37 @@ async def conversations(
             name = (cur.get("title") or "").strip()
             if name:
                 return name
-            cur = by_id.get(cur.get("parent_session_id"))
+            cur = by_id.get(continuation_parent.get(cur.get("id")))
         return ""
 
-    out: List[Dict[str, Any]] = []
+    # ONE row per chain. A root can fan out (two compactions from the same segment,
+    # a reset plus a continuation), so "the tip" is not a single row: the rule is the
+    # NEWEST surviving segment per chain, which is the one a human is looking at.
+    newest: Dict[str, Dict[str, Any]] = {}
     for row in kept:
-        if row.get("id") in superseded:
-            continue
+        root = chain_root(row)
+        seen = newest.get(root)
+
+        if seen is None or float(row.get("last_active") or row.get("last_activity_at") or 0) > float(
+            seen.get("last_active") or seen.get("last_activity_at") or 0
+        ):
+            newest[root] = row
+
+    ordered = sorted(
+        newest.items(),
+        key=lambda pair: float(pair[1].get("last_active") or pair[1].get("last_activity_at") or 0),
+        reverse=True,
+    )
+
+    out: List[Dict[str, Any]] = []
+    for root, row in ordered:
         out.append(
             {
                 "id": row.get("id"),
+                # The pane's own identity rule: a session answers to its tip, its
+                # root and every id in between (groups and links are filed under
+                # whichever id existed when they were made).
+                "_lineage_root_id": root,
                 "title": titled(row) or row.get("display_name") or "",
                 "source": row.get("source") or "",
                 "last_active": row.get("last_active") or row.get("last_activity_at"),
