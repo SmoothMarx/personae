@@ -10838,6 +10838,46 @@ check(
   })()
 )
 
+
+// ── 2.12.10: groups are the user's, and only the user's ─────────────────────
+check(
+  'no project tree becomes a session group any more',
+  __internals.useNoProjectGroups() === false &&
+    /useNoProjectGroups\(\)/.test(SRC) &&
+    // The function still exists as the record of what this pane no longer does;
+    // what must be gone is the POLL's call into it with live rows and trees.
+    !/syncProjectGroups\(\{ byProfile: sessions\.data/.test(SRC),
+  'the poll still derives groups from project paths'
+)
+
+check(
+  'the group documents are wiped exactly once, then left alone',
+  __internals.shouldResetGroups(undefined) === true &&
+    __internals.shouldResetGroups(false) === true &&
+    __internals.shouldResetGroups(true) === false,
+  'the reset would either never run or run on every launch'
+)
+
+check(
+  'a profile grouped in Bot Mode is grouped here again after a restart',
+  (() => {
+    __internals.$sections.set({ collapsed: [], members: {}, sections: [] })
+    const changed = __internals.adoptBotSections([
+      { botsMeta: { sectionId: 'sec-d0n8', sectionName: 'D0N8' }, name: 'd0n8-dev' },
+      { botsMeta: {}, name: 'matt' }
+    ])
+    const state = __internals.$sections.get()
+
+    return (
+      changed === true &&
+      state.sections.length === 1 &&
+      state.sections[0].name === 'D0N8' &&
+      state.members['d0n8-dev'] === 'sec-d0n8' &&
+      !('matt' in state.members)
+    )
+  })()
+)
+
 console.log(`\n${results.length - failedNow.length}/${results.length} passed`)
 
 process.exit(failedNow.length ? 1 : 0)
