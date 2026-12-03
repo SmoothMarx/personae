@@ -493,7 +493,7 @@ const AVATAR_ROW_SIZE = 17
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.12.15'
+const BUILD = '2.12.16'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 14
@@ -6711,7 +6711,28 @@ async function listProfileSessions(profile, pageSize = SESSIONS_PER_PROFILE) {
       return { count: complete.length, sessions: complete }
     }
 
-    const res = await host.request('session.list', { include_hidden: true, limit, profile })
+    let res
+
+    try {
+      res = await host.request('session.list', { include_hidden: true, limit, profile })
+    } catch (refused) {
+      // A REFUSAL IS NOT AN EMPTY PROFILE (Pedro, 2026-12-03: "zephyr profile
+      // shows no sessions", then "invalid_params" — the gateway refusing the
+      // listing outright). Ask again with the smallest question a listing can be:
+      // the same store, none of this pane's extras (no `include_hidden`, a page
+      // the size the roster's own inline list uses). If the profile's store is
+      // fine and only the knobs were wrong, this draws its conversations.
+      try {
+        res = await host.request('session.list', { limit: Math.min(limit, SESSIONS_PER_PROFILE), profile })
+      } catch (minimal) {
+        // Name the call and both answers: "invalid_params" alone does not say
+        // WHICH question was refused, and the next screen should.
+        throw new Error(
+          `session.list refused (${String(refused?.message || refused)}; minimal: ${String(minimal?.message || minimal)})`
+        )
+      }
+    }
+
     const raw = Array.isArray(res?.sessions) ? res.sessions : []
     return { count: raw.length, sessions: listedSessionRows(raw) }
   }
