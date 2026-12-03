@@ -463,9 +463,14 @@ check(
   JSON.stringify({ stored: h.storage[__internals.VIEW_KEY], view: __internals.$paneView.get() })
 )
 check(
-  'an unknown stored value lands on the roster, never on a blank body',
-  __internals.normalizeView('nonsense') === 'roster' && __internals.normalizeView(undefined) === 'roster',
+  'an unknown stored value lands on the default view (Perso), never on a blank body',
+  __internals.normalizeView('nonsense') === 'list' && __internals.normalizeView(undefined) === 'list',
   __internals.normalizeView('nonsense')
+)
+check(
+  'a fresh install opens on Perso — the flat list across every profile',
+  __internals.DEFAULT_VIEW === 'list',
+  __internals.DEFAULT_VIEW
 )
 check(
   'the stored view is what the next register() opens on',

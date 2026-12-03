@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Personae — current layout</title>
+<style>
+  :root{
+    --bg:#0b0d10; --panel:#111418; --panel2:#0e1115; --line:#20262e; --line2:#2a323c;
+    --ink:#e8edf3; --ink2:#a7b2c0; --ink3:#6f7c8c;
+    --amber:#f0a020; --emerald:#2fbf71; --blue:#4b8ef7; --violet:#8b7bd8; --teal:#2fa8a0;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--bg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,sans-serif;color:var(--ink)}
+  .wrap{padding:26px 28px 22px}
+  .title{display:flex;align-items:baseline;gap:12px;margin-bottom:18px}
+  .title h1{font-size:16px;margin:0;font-weight:600;letter-spacing:.01em}
+  .title span{font-size:11.5px;color:var(--ink3)}
+  .stage{display:grid;grid-template-columns:76px 1fr 1fr;gap:14px;align-items:start}
+
+  /* ── rail ── */
+  .rail{background:var(--panel2);border:1px solid var(--line);border-radius:14px;padding:10px 8px;display:flex;flex-direction:column;align-items:center;gap:9px}
+  .rdisc{position:relative;width:46px;height:46px;border-radius:13px;display:grid;place-items:center;font-size:12.5px;font-weight:600;letter-spacing:.02em}
+  .rprof{position:relative;width:40px;height:40px;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:600}
+  .rdisc.folder{background:#1b2027;border:1px solid var(--line2);color:var(--ink2)}
+  .rdisc.folder .tab{position:absolute;top:-4px;left:9px;right:9px;height:6px;border-radius:4px 4px 0 0;background:#232a33;border:1px solid var(--line2);border-bottom:0}
+  .hsep{width:26px;height:1px;background:var(--line);margin:2px 0}
+  .dot{position:absolute;top:-3px;right:-3px;border-radius:50%;box-shadow:0 0 0 2px var(--panel2)}
+  .dot.a{width:11px;height:11px;background:var(--amber)}
+  .dot.e{width:10px;height:10px;background:var(--emerald)}
+  .dot.g{width:8px;height:8px;background:#485262}
+  .ring{position:absolute;top:-3px;right:-3px;width:11px;height:11px;border-radius:50%;background:#485262;box-shadow:0 0 0 2px var(--panel2);animation:breathe 1.9s ease-in-out infinite}
+  @keyframes breathe{0%,100%{opacity:.35;transform:scale(.82)}50%{opacity:1;transform:scale(1)}}
+  .badge{position:absolute;top:-6px;right:-9px;min-width:15px;height:15px;padding:0 4px;border-radius:8px;background:var(--amber);color:#141010;font-size:9.5px;font-weight:700;display:grid;place-items:center;box-shadow:0 0 0 2px var(--panel2)}
+
+  /* ── panes ── */
+  .pane{background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+  .phead{display:flex;align-items:center;gap:9px;padding:11px 13px;border-bottom:1px solid var(--line)}
+  .phead .name{font-size:12.5px;font-weight:600}
+  .phead .sub{font-size:10.5px;color:var(--ink3)}
+  .tools{margin-left:auto;display:flex;gap:6px;align-items:center}
+  .icon{width:24px;height:22px;border-radius:6px;border:1px solid var(--line);display:grid;place-items:center;color:var(--ink2);font-size:11px;background:#151a20}
+  .icon.on{background:#1d2530;border-color:#33404f;color:#cfdae6}
+  .seg{display:flex;border:1px solid var(--line);border-radius:7px;overflow:hidden;margin-left:4px}
+  .seg div{padding:3px 8px;font-size:10px;color:var(--ink3);display:grid;place-items:center}
+  .seg div.on{background:#1d2530;color:#dbe5ef;font-weight:600}
+  .search{margin:9px 11px 4px;display:flex;align-items:center;gap:7px;border:1px solid var(--line);background:#0d1014;border-radius:8px;padding:6px 9px;color:var(--ink3);font-size:11px}
+
+  .fhead{display:flex;align-items:center;gap:8px;padding:8px 12px 6px;color:var(--ink3);font-size:10px;text-transform:uppercase;letter-spacing:.08em}
+  .fhead .fdot{width:8px;height:8px;border-radius:50%;background:var(--emerald)}
+
+  .row{display:flex;align-items:center;gap:9px;padding:7px 12px;border-top:1px solid #171c22}
+  .row:first-of-type{border-top:0}
+  .row.sel{background:#151b22}
+  .av{width:26px;height:26px;border-radius:50%;flex:none;display:grid;place-items:center;font-size:10.5px;font-weight:600;color:#0b0d10}
+  .av.sm{width:17px;height:17px;font-size:8px}
+  .who{min-width:0;flex:1}
+  .who .n{font-size:11.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .who .m{font-size:10px;color:var(--ink3);margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .stat{display:flex;align-items:center;gap:5px;flex:none}
+  .stat i{display:block;border-radius:50%}
+  .i-a{width:8px;height:8px;background:var(--amber)}
+  .i-e{width:8px;height:8px;background:var(--emerald)}
+  .i-g{width:6px;height:6px;background:#485262}
+  .i-r{width:8px;height:8px;background:#485262;animation:breathe 1.9s ease-in-out infinite}
+  .cnt{font-size:9.5px;font-weight:700;color:#0b0d10;background:var(--amber);border-radius:7px;padding:0 4px;height:13px;display:grid;place-items:center}
+  .cnt.e{background:var(--emerald)}
+  .chev{color:var(--ink3);font-size:9px;width:9px}
+  .timechip{display:inline-block;font-size:9.5px;color:var(--ink3);background:#151a20;border:1px solid var(--line);border-radius:6px;padding:1px 6px;margin:9px 12px 4px}
+  .srow{display:flex;align-items:center;gap:8px;padding:6px 12px;border-top:1px solid #151a20}
+  .srow .t{flex:1;min-width:0;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#dbe3ec}
+  .srow .pf{font-size:9.5px;color:var(--ink3);flex:none}
+  .srow .mc{font-size:9.5px;color:#4e5a68;flex:none}
+
+  .legend{display:flex;gap:18px;margin-top:16px;padding:11px 14px;border:1px solid var(--line);border-radius:11px;background:var(--panel2);font-size:10.5px;color:var(--ink2);flex-wrap:wrap}
+  .legend b{font-weight:600;color:#dbe3ec}
+  .legend .k{display:flex;align-items:center;gap:6px}
+  .legend .sw{width:8px;height:8px;border-radius:50%;display:block}
+  .note{margin-top:10px;font-size:10px;color:#4c5665}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="title">
+    <h1>Personae — the pane as it is now</h1>
+    <span>generic example · fictional profiles · no real data</span>
+  </div>
+
+  <div class="stage">
+    <!-- rail -->
+    <div class="rail">
+      <div class="rdisc folder"><span class="tab"></span>W<span class="ring"></span></div>
+      <div class="rdisc folder"><span class="tab"></span>O<span class="badge">2</span></div>
+      <div class="rdisc folder"><span class="tab"></span>H<span class="dot a"></span></div>
+      <div class="hsep"></div>
+      <div class="rprof" style="background:#8b7bd8">AV<span class="dot e"></span></div>
+      <div class="rprof" style="background:#2fa8a0">NO<span class="dot a"></span></div>
+      <div class="rprof" style="background:#4b8ef7">VE<span class="ring"></span></div>
+      <div class="rprof" style="background:#c98a3e">JU<span class="dot g"></span></div>
+      <div class="rprof" style="background:#a9557b">LY<span class="dot e"></span></div>
+    </div>
+
+    <!-- roster -->
+    <div class="pane">
+      <div class="phead">
+        <div>
+          <div class="name">Personae</div>
+          <div class="sub">roster · 31 profiles</div>
+        </div>
+        <div class="tools">
+          <div class="icon">🔔</div><div class="icon">＋</div><div class="icon">🗂</div>
+          <div class="icon on" title="Show Perso">▤</div>
+        </div>
+      </div>
+      <div class="search">🔍 Search sessions, profiles, folders…</div>
+
+      <div class="fhead"><span class="fdot"></span>Work · 2 waiting</div>
+
+      <div class="row sel">
+        <span class="chev">▾</span>
+        <div class="av" style="background:#8b7bd8">AV</div>
+        <div class="who">
+          <div class="n">Atlas</div>
+          <div class="m">12 sessions · last 4m ago</div>
+        </div>
+        <div class="stat"><span class="cnt">2</span><i class="i-a"></i></div>
+      </div>
+      <div class="srow"><i class="i-e"></i><span class="t">Quarterly supplier review — the two missing invoices</span><span class="pf">Atlas</span><span class="mc">48</span></div>
+      <div class="srow"><i class="i-r"></i><span class="t">Rewrite the routing table for the new uplink</span><span class="pf">Atlas</span><span class="mc">112</span></div>
+      <div class="srow"><i class="i-g"></i><span class="t">Notes on the warehouse move</span><span class="pf">Atlas</span><span class="mc">7</span></div>
+
+      <div class="row">
+        <span class="chev">▸</span>
+        <div class="av" style="background:#2fa8a0">NO</div>
+        <div class="who">
+          <div class="n">Nova</div>
+          <div class="m">5 sessions · last 21m ago</div>
+        </div>
+        <div class="stat"><i class="i-a"></i></div>
+      </div>
+
+      <div class="row">
+        <span class="chev">▸</span>
+        <div class="av" style="background:#4b8ef7">VE</div>
+        <div class="who">
+          <div class="n">Vela</div>
+          <div class="m">31 sessions · working now</div>
+        </div>
+        <div class="stat"><i class="i-r"></i></div>
+      </div>
+
+      <div class="fhead"><span class="fdot" style="background:#2fbf71"></span>Home · 2 unread</div>
+
+      <div class="row">
+        <span class="chev">▸</span>
+        <div class="av" style="background:#c98a3e">JU</div>
+        <div class="who">
+          <div class="n">Juno</div>
+          <div class="m">8 sessions · last 2h ago</div>
+        </div>
+        <div class="stat"><i class="i-g"></i></div>
+      </div>
+      <div class="row">
+        <span class="chev">▸</span>
+        <div class="av" style="background:#a9557b">LY</div>
+        <div class="who">
+          <div class="n">Lyra</div>
+          <div class="m">3 sessions · last 26m ago</div>
+        </div>
+        <div class="stat"><span class="cnt e">2</span><i class="i-e"></i></div>
+      </div>
+    </div>
+
+    <!-- perso -->
+    <div class="pane">
+      <div class="phead">
+        <div>
+          <div class="name">Personae</div>
+          <div class="sub">Perso · every profile, newest first</div>
+        </div>
+        <div class="tools">
+          <div class="icon">🔔</div><div class="icon">＋</div><div class="icon">🗂</div>
+          <div class="icon on" title="Show the roster">▥</div>
+        </div>
+      </div>
+      <div class="search">🔍 Search sessions, profiles, folders…</div>
+
+      <div class="timechip">Today</div>
+      <div class="srow"><i class="i-a"></i><div class="av sm" style="background:#8b7bd8">A</div><span class="t">Quarterly supplier review — the two missing invoices</span><span class="pf">Atlas</span><span class="mc">48</span></div>
+      <div class="srow"><i class="i-r"></i><div class="av sm" style="background:#4b8ef7">V</div><span class="t">Rewrite the routing table for the new uplink</span><span class="pf">Vela</span><span class="mc">112</span></div>
+      <div class="srow"><i class="i-e"></i><div class="av sm" style="background:#a9557b">L</div><span class="t">Draft the venue shortlist — three options with prices</span><span class="pf">Lyra</span><span class="mc">23</span></div>
+      <div class="srow"><i class="i-e"></i><div class="av sm" style="background:#a9557b">L</div><span class="t">What the parcel actually weighed</span><span class="pf">Lyra</span><span class="mc">9</span></div>
+      <div class="srow"><i class="i-g"></i><div class="av sm" style="background:#2fa8a0">N</div><span class="t">Compare the two insurance quotes line by line</span><span class="pf">Nova</span><span class="mc">66</span></div>
+
+      <div class="timechip">Yesterday</div>
+      <div class="srow"><i class="i-g"></i><div class="av sm" style="background:#c98a3e">J</div><span class="t">Notes on the warehouse move</span><span class="pf">Juno</span><span class="mc">7</span></div>
+      <div class="srow"><i class="i-g"></i><div class="av sm" style="background:#8b7bd8">A</div><span class="t">Rewrite the onboarding email in plain language</span><span class="pf">Atlas</span><span class="mc">34</span></div>
+      <div class="srow"><i class="i-g"></i><div class="av sm" style="background:#c98a3e">J</div><span class="t">Which of the three drills is the right one</span><span class="pf">Juno</span><span class="mc">18</span></div>
+      <div class="srow"><i class="i-g"></i><div class="av sm" style="background:#2fa8a0">N</div><span class="t">Archive the 2024 correspondence</span><span class="pf">Nova</span><span class="mc">51</span></div>
+      <div class="srow"><i class="i-g"></i><div class="av sm" style="background:#4b8ef7">V</div><span class="t">Battery life after the update</span><span class="pf">Vela</span><span class="mc">12</span></div>
+    </div>
+  </div>
+
+  <div class="legend">
+    <div class="k"><span class="sw" style="background:var(--amber)"></span><b>amber</b> — a session is waiting on you</div>
+    <div class="k"><span class="sw" style="background:var(--emerald)"></span><b>emerald + number</b> — finished and unseen; the count is what awaits you</div>
+    <div class="k"><span class="sw" style="background:#485262;animation:breathe 1.9s ease-in-out infinite"></span><b>breathing grey</b> — running now, nothing to answer</div>
+    <div class="k"><span class="sw" style="background:#485262"></span><b>grey</b> — read, nothing pending</div>
+  </div>
+  <div class="note">A folder disc or folder heading takes the most urgent light of the sessions inside it — across every profile, not just the selected one.</div>
+</div>
+</body>
+</html>

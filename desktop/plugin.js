@@ -560,7 +560,7 @@ const AVATAR_ROW_SIZE = 17
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.12.32'
+const BUILD = '2.12.33'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 14
@@ -835,11 +835,15 @@ const $newSessionOpen = atom(false)
 
 const VIEW_KEY = 'messenger-pane-view-v1'
 const VIEW_MODES = ['roster', 'list']
-const DEFAULT_VIEW = 'roster'
+/** Perso — the flat list of every profile's sessions, most recent first — is what
+ *  a fresh install opens on (Pedro, 2026-12-03: "make perso, the session list, the
+ *  default view when installing"). The roster is one click away and a stored choice
+ *  always wins, so anyone already living in the roster keeps it. */
+const DEFAULT_VIEW = 'list'
 const $paneView = atom(DEFAULT_VIEW)
 
-/** An unknown (or absent, or hand-edited) value lands on the roster — the
- *  plugin's own body since the beginning — never on a view that draws nothing. */
+/** An unknown (or absent, or hand-edited) value lands on the default view — never
+ *  on one that draws nothing. */
 function normalizeView(raw) {
   return VIEW_MODES.includes(raw) ? raw : DEFAULT_VIEW
 }
