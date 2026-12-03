@@ -668,6 +668,7 @@ h.responses['profiles.list'] = () => ({
   profiles: ROSTER.profiles.map(profile => (profile.name === 'default' ? { ...profile, last_session: null } : profile))
 })
 h.rest.conversations = { default: [{ id: 'sess-default-9', last_active: Math.floor(Date.now() / 1000) }] }
+__internals.orphanHeads.clear()
 h.responses['session.active_list'] = () => ({
   sessions: [{ session_id: 'rt-9', session_key: 'sess-default-9', status: 'waiting' }]
 })

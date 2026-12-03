@@ -560,7 +560,7 @@ const AVATAR_ROW_SIZE = 17
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.12.31'
+const BUILD = '2.12.32'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 14
@@ -4088,6 +4088,9 @@ const LIVE_WORKING = new Set(['resuming', 'starting', 'streaming', 'working'])
  *  profile with more than 500 sessions can hide an old unread one. The roster is
  *  ordered by `created`, so what is inside the page is the newest 500. */
 const ROLLUP_LIST_LIMIT = 500
+
+/** How long a nameless profile's head is trusted (see `orphanHead`). */
+const ORPHAN_HEAD_TTL_MS = 60000
 /** Per-profile row cache for the dot read: `{profile: {at, rows, stamp}}`.
  *  The roster poll runs every 5s and a profile's rows change only when it moves
  *  — re-reading twenty-odd `state.db` files on every tick would be a fan-out
@@ -4236,6 +4239,35 @@ function rollupsFromLights(lights) {
   return rollups
 }
 
+/** A profile's newest conversation, for the profiles the roster cannot name one
+ *  for. Asked at most once a minute: the backend read behind it walks the store,
+ *  and a poll every few seconds must not do that for a dozen profiles. A profile
+ *  that gains a session stops being an orphan on the next poll, which is what
+ *  keeps this fresh — the cache only has to survive until then. */
+let orphanHeads = new Map()
+
+async function orphanHead(name) {
+  const hit = orphanHeads.get(name)
+
+  if (hit && Date.now() - hit.at < ORPHAN_HEAD_TTL_MS) {
+    return hit.head
+  }
+
+  let head = null
+
+  try {
+    const rows = await listConversations(name, 1, { force: true })
+
+    head = Array.isArray(rows) && rows[0] ? rows[0] : null
+  } catch {
+    head = null
+  }
+
+  orphanHeads.set(name, { at: Date.now(), head })
+
+  return head
+}
+
 async function fetchRoster() {
   const res = await host.request('profiles.list', { include_sessions: true })
   const rows = Array.isArray(res?.profiles) ? res.profiles : []
@@ -4287,20 +4319,18 @@ async function fetchRoster() {
     // neutral one while its sessions came and went. Ask the backend that profile's
     // newest conversation, once, and cache the answer: this is the same door the
     // list reads, and it is the only one that answers for these profiles.
-    const orphans = mapped.filter(row => !row.sessionId).map(row => row.name)
+    const orphans = mapped.filter(row => !row.sessionId)
+
+    // A profile that HAS a session in the roster drops its cached head: the next
+    // poll reads the fresher one from the roster itself.
+    for (const name of [...orphanHeads.keys()]) {
+      if (!orphans.some(row => row.name === name)) {
+        orphanHeads.delete(name)
+      }
+    }
 
     if (orphans.length) {
-      const heads = await Promise.all(
-        orphans.map(async name => {
-          try {
-            const rows = await listConversations(name, 1)
-
-            return [name, Array.isArray(rows) && rows[0] ? rows[0] : null]
-          } catch {
-            return [name, null]
-          }
-        })
-      )
+      const heads = await Promise.all(orphans.map(async row => [row.name, await orphanHead(row.name)]))
 
       for (const [name, head] of heads) {
         const id = String(head?.id || '')
@@ -17199,6 +17229,7 @@ export const __internals = {
   ROLLUP_INK,
   ROLLUP_LIST_LIMIT,
   rollupsFromLights,
+  orphanHeads,
   dragArmed,
   guardClick,
   ITEM_DRAG_THRESHOLD,
