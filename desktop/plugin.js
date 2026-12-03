@@ -498,7 +498,7 @@ const AVATAR_ROW_SIZE = 17
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.12.17'
+const BUILD = '2.12.18'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 14
@@ -14785,6 +14785,25 @@ function MessengerPane() {
   )
 
   const flatSource = restrictByProfile(searching ? hits : byProfile, railProfile)
+/** What an empty filtered list should SAY. Three different truths wear the same
+ *  face: the read failed, the listing answered nothing over a session the app can
+ *  otherwise see, or the profile really holds nothing. */
+  const emptyProfileNote = name => {
+    const key = String(name)
+    const failure = failedByName.get(key)
+
+    if (failure) {
+      return `${key}: ${failure}`
+    }
+
+    const newest = Number((rows.find(row => String(row.name) === key) || {}).messages) || 0
+
+    if (newest > 0) {
+      return `${key}: the listing came back empty, but its newest session has ${newest} messages`
+    }
+
+    return t('viewAllEmpty')
+  }
   const nothingInProfile =
     Boolean(railProfile) && !searching && Object.keys(flatSource).length === 0
   // 2.4.0: the boxes are the desktop's PROJECTS. The tree is read on the same
@@ -15682,9 +15701,7 @@ function MessengerPane() {
                   // An empty list is an ANSWER, and it must say WHICH one: "read
                   // zero" and "the read failed" look identical on screen and send
                   // the user to the wrong place.
-                  children: failedByName.get(String(railProfile))
-                    ? `${railProfile}: ${failedByName.get(String(railProfile))}`
-                    : t('viewAllEmpty')
+                  children: emptyProfileNote(railProfile)
                 }, 'rail-empty')
               : null,
             jsx(PersoList, {
