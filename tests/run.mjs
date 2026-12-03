@@ -10945,6 +10945,27 @@ check(
   })()
 )
 
+
+// ── 2.12.14: the two doors must agree, and an empty answer is not an answer ──
+check(
+  'an EMPTY backend answer asks the other door instead of erasing the profile',
+  /if \(!data\.sessions\.length\) \{\s*\n\s*return null/.test(SRC),
+  '`[]` is truthy in JS, so an empty answer still wins over the RPC page'
+)
+
+check(
+  'the pane and its backend drop the SAME machine sources',
+  (() => {
+    const api = readFileSync(new URL('../../dashboard/plugin_api.py', import.meta.url), 'utf8')
+    const row = api.match(/MACHINE_SOURCES = frozenset\(\{([^}]*)\}\)/) || []
+    const backend = [...(row[1] || '').matchAll(/["']([a-z_]+)["']/g)].map(m => m[1])
+    const client = [...__internals.NON_CONVERSATION_SOURCES]
+
+    return backend.length > 0 && backend.every(source => client.includes(source))
+  })(),
+  'one door drops a source the other keeps — a complete answer on one side is empty on the other'
+)
+
 console.log(`\n${results.length - failedNow.length}/${results.length} passed`)
 
 process.exit(failedNow.length ? 1 : 0)

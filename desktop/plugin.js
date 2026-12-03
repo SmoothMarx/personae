@@ -493,7 +493,7 @@ const AVATAR_ROW_SIZE = 17
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.12.13'
+const BUILD = '2.12.14'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 14
@@ -502,7 +502,20 @@ const AVATAR_HEAD_SIZE = 14
  *  2026-10-09, so this is now belt-and-braces: it still holds if the pane is
  *  ever pointed at a build that predates that fix, and `cron_output` is a pane-
  *  side-only token. A scheduler run must never be drawn as if it were a chat. */
-const NON_CONVERSATION_SOURCES = new Set(['cron', 'cron_output', 'webhook'])
+/** Rows the pane and its OWN backend must agree on. They did not: the pane dropped
+ *  three sources and the backend dropped six, so an answer that was complete on one
+ *  side was empty on the other — and eleven profiles (profile-a's kanban runs,
+ *  profile-m's oneshots, profile-o's) came back as zero rows from a store with
+ *  sessions in it (the user, 2026-12-03: "you should be showing them all"). One list,
+ *  in one place, mirrored by `MACHINE_SOURCES` in dashboard/plugin_api.py. */
+const NON_CONVERSATION_SOURCES = new Set([
+  'cron',
+  'cron_output',
+  'kanban',
+  'oneshot',
+  'tool',
+  'webhook'
+])
 /** What Bot Mode titles its canonical DM with (see `hermes-bots/canonical-chat.ts`).
  *
  *  A Bot Chat is NOT a conversation in this list (the user, 2026-12-03: "remove the bot
@@ -6815,6 +6828,14 @@ async function listConversations(profile, limit = SESSIONS_FILL_CAP) {
   }
 
   if (!data || data.error || !Array.isArray(data.sessions)) {
+    return null
+  }
+
+  // An EMPTY answer is not an answer. `[]` is truthy, so it used to win over the
+  // RPC page outright: every profile the backend's deny list emptied drew nothing,
+  // however many conversations the RPC could name. Empty means "ask the other
+  // door" (the RPC is authoritative for an empty profile too: it says zero as well).
+  if (!data.sessions.length) {
     return null
   }
 
@@ -16252,7 +16273,9 @@ export const __internals = {
   // ── the pane's view switch (Personae ⇄ Perso) ──
   $paneView,
   isBotChatSession,
+  listConversations,
   listedSessionRows,
+  NON_CONVERSATION_SOURCES,
   railGapBefore,
   railSlots,
   railToken,
