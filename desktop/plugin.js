@@ -481,7 +481,7 @@ const AVATAR_ROW_SIZE = 17
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.12.8'
+const BUILD = '2.12.9'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 14
@@ -632,6 +632,15 @@ const SORT_LABELS = {
   manual: 'Manual'
 }
 const $sections = atom(EMPTY_SECTIONS)
+/** The rail's OWN folder order, as section ids.
+ *
+ *  Deliberately not `$sections.sections`: the rail draws Bot Mode's groups too,
+ *  and those live in another document entirely. Re-ordering the rail must not
+ *  rewrite (or adopt) sections the roster reads — it moves the column the user is
+ *  dragging in, and nothing else (the user, 2026-12-03: "allow the re-sorting of
+ *  folders"). An id that later disappears simply stops matching. */
+const $railSectionOrder = atom([])
+const RAIL_SECTION_ORDER_KEY = 'personae-rail-section-order-v1'
 
 /** Session-name colors. A plain mirror is authoritative for non-React reads
  *  (`sessionColor`), the atom is what components subscribe to. */
@@ -919,10 +928,10 @@ function restrictByProfile(byProfile, name) {
  *  profile never lights the collective dot (the same rule the roster's
  *  aggregate follows). Counts are summed so the tooltip can say how much is
  *  waiting anywhere. Pure. */
-function railAllDot(dots) {
+function rollupOf(rollups) {
   const counts = { 'needs-input': 0, unread: 0, working: 0 }
 
-  for (const rollup of Object.values(dots || {})) {
+  for (const rollup of rollups || []) {
     if (!rollup || !rollup.counts) {
       continue
     }
@@ -934,7 +943,21 @@ function railAllDot(dots) {
 
   const state = counts['needs-input'] ? 'needs-input' : counts.unread ? 'unread' : 'idle'
 
-  return { state, count: counts['needs-input'] + counts.unread, counts }
+  // The pulse is how a merely RUNNING thing shows itself without a colour — the
+  // profile rule, applied to a folder and to the All disc (see ROLLUP_DOT).
+  return { state, count: counts['needs-input'] + counts.unread, counts, pulse: counts.working > 0 }
+}
+
+function railAllDot(dots) {
+  return rollupOf(Object.values(dots || {}))
+}
+
+/** A FOLDER's light: the most urgent light among the profiles it holds (the user,
+ *  2026-12-03: "add a status dot to the folders as well, reflecting the most
+ *  urgent dot"). The rule is the All disc's own, so the two can never disagree —
+ *  amber outranks emerald, and a merely running profile only pulses. */
+function folderRollup(rows, dots) {
+  return rollupOf((rows || []).map(row => dots?.[row.name]))
 }
 
 /** A disc's tooltip: the profile's name, then what its light means — and the
@@ -1069,6 +1092,12 @@ function loadPrefs() {
     // pane), so a profile coming back restores the filter with it.
     $persoProfile.set(normalizePersoProfile(store?.get?.(PROFILE_FILTER_KEY, '')))
     applyPref(SECTIONS_KEY, store?.get?.(SECTIONS_KEY, EMPTY_SECTIONS))
+    // The rail's own folder order (see $railSectionOrder): device-local, like the
+    // filter and the view — a column arrangement says nothing about the phone.
+    {
+      const raw = store?.get?.(RAIL_SECTION_ORDER_KEY, [])
+      $railSectionOrder.set((Array.isArray(raw) ? raw : []).map(String).filter(Boolean))
+    }
     applyPref(COLORS_KEY, store?.get?.(COLORS_KEY, {}))
     applyPref(SESSION_ORDER_KEY, store?.get?.(SESSION_ORDER_KEY, {}))
     applyPref(SESSION_SORT_KEY, store?.get?.(SESSION_SORT_KEY, {}))
@@ -3068,6 +3097,17 @@ function setSort(scopeId, mode) {
  *  Manual if it was sorted by something else — a drop that silently re-sorted
  *  itself would look like the drag failed. Undo is the scope's own
  *  "Reset to last activity" item. */
+function setRailSectionOrder(ids) {
+  const next = (ids || []).map(String).filter(Boolean)
+
+  if (next.join(',') === ($railSectionOrder.get() || []).join(',')) {
+    return
+  }
+
+  $railSectionOrder.set(next)
+  persist(RAIL_SECTION_ORDER_KEY, next)
+}
+
 function setOrder(scopeId, names) {
   const current = $sections.get()
 
@@ -3111,6 +3151,29 @@ function placeNames(names, dragged, target, side) {
 /** The legacy rule as a call: land in the target's slot. */
 function reorderNames(names, dragged, target) {
   return placeNames(names, dragged, target, '')
+}
+
+/** Sections in the rail's own order: ids the user has arranged come first, in
+ *  that sequence; everything else keeps the order it arrived in. Pure. */
+function orderSections(sections, order) {
+  const rank = new Map((order || []).map((id, at) => [String(id), at]))
+
+  return [...(sections || [])].sort((a, b) => {
+    const left = rank.has(String(a.id)) ? rank.get(String(a.id)) : Infinity
+    const right = rank.has(String(b.id)) ? rank.get(String(b.id)) : Infinity
+
+    if (left === right) {
+      return 0
+    }
+
+    return left < right ? -1 : 1
+  })
+}
+
+/** A folder dropped beside another: the ids ARE the order. `before` is the same
+ *  pointer rule the session rows use — top half lands ahead, bottom half behind. */
+function reorderSectionIds(ids, id, onto, before) {
+  return placeNames(ids, id, onto, before ? 'before' : 'after')
 }
 
 /** A group dropped onto another group: the `sections` array IS the order, so
@@ -3773,7 +3836,7 @@ function stateForRow(session, states) {
  *  everywhere: ids are timestamp+random, so two profiles sharing one means a
  *  copied store, and a shared id cannot say which row it lit. Skipping it paints
  *  no dot rather than a wrong one. Pure; pinned by the harness. */
-function rosterRollups(lists, live) {
+function rosterRollups(lists, live, seen) {
   const owners = new Map()
 
   for (const sessions of Object.values(lists || {})) {
@@ -3798,7 +3861,16 @@ function rosterRollups(lists, live) {
         continue
       }
 
-      const state = dotStateFor(live?.[id], session?.unread === true)
+      // The stored `unread` flag is the truth when the backend sends one — but
+      // the rows this sweep reads (`/api/profiles/sessions`) carry NO unread
+      // field at all, which is why the emerald half never lit (the user,
+      // 2026-12-03: "the status dots on the profiles don't seem to be working
+      // properly"). The pane already knows what he has read — `noteSeen` writes a
+      // watermark when a session is opened — so activity AFTER that watermark is
+      // unread, and it clears the moment he opens the chat again.
+      const seenAt = Number(seen?.[id]) || 0
+      const unread = session?.unread === true || (seenAt > 0 && sessionActivityMs(session) > seenAt)
+      const state = dotStateFor(live?.[id], unread)
 
       if (state !== 'idle') {
         counts[state] += 1
@@ -3852,7 +3924,18 @@ async function fetchRoster() {
           }
 
           try {
-            const page = await host.listPersistedSessions(null, { limit: ROLLUP_LIST_LIMIT, profile: row.name })
+            // `session.list` for the sweep, NOT `listPersistedSessions` (the user,
+            // 2026-12-03: "the status dots on the profiles don't seem to be working
+            // properly"). That host door asks `/api/profiles/sessions?order=created`,
+            // so it answers with the 500 most recently CREATED rows: a long-running
+            // conversation created months ago — exactly the one that finishes while
+            // he is away — is not in the page at all. `session.list` orders by last
+            // activity, which is what a dot is about.
+            const page = await host.request('session.list', {
+              include_hidden: true,
+              limit: ROLLUP_LIST_LIMIT,
+              profile: row.name
+            })
             const rows = Array.isArray(page?.sessions) ? page.sessions : []
 
             dotListCache.set(row.name, { at: Date.now(), rows, stamp })
@@ -3871,7 +3954,7 @@ async function fetchRoster() {
     const liveMap = liveStatusMap(live)
 
 
-    $profileDots.set(rosterRollups(Object.fromEntries(lists), liveMap))
+    $profileDots.set(rosterRollups(Object.fromEntries(lists), liveMap, seenSessions))
 
     // …and the same read, per session (see $sessionStates): a session's own
     // state is what the list's dividers are made of. Only ids the sweep actually
@@ -8239,6 +8322,34 @@ function sessionBucket(state, { activeMs = 0, seenAt = 0 } = {}) {
   return seenAt > 0 && activeMs > 0 && activeMs <= seenAt ? 'read' : 'unread'
 }
 
+/** Which dividers the user has FOLDED, keyed `list:<bucket>` for the flat list
+ *  and `group:<groupId>:<bucket>` inside a box. Device-local: a fold is about
+ *  this window, like the rail's filter. */
+const $bucketFolds = atom({})
+const BUCKET_FOLDS_KEY = 'personae-bucket-folds-v1'
+
+function bucketFoldKey(bucket, inside) {
+  return `${inside ? `group:${inside}` : 'list'}:${bucket}`
+}
+
+function bucketFolded(folds, bucket, inside) {
+  return Boolean((folds || {})[bucketFoldKey(bucket, inside)])
+}
+
+function toggleBucketFold(bucket, inside) {
+  const key = bucketFoldKey(bucket, inside)
+  const next = { ...($bucketFolds.get() || {}) }
+
+  if (next[key]) {
+    delete next[key]
+  } else {
+    next[key] = true
+  }
+
+  $bucketFolds.set(next)
+  persist(BUCKET_FOLDS_KEY, next)
+}
+
 /** The dividers, in the order they are drawn. */
 const BUCKETS = ['unread', 'running', 'read']
 const BUCKET_LABEL_KEY = { read: 'readSection', running: 'runningSection', unread: 'unreadSection' }
@@ -8445,10 +8556,16 @@ function flatSessionItems({
   // activity order the pane has always had.
   const rank = item => (item.kind === 'group' ? 0 : 1)
   const bucketRank = item => (item.kind === 'group' ? -1 : BUCKET_RANK[item.bucket] ?? 2)
+  // PINNED first, once the boxes are out of the way (the user, 2026-12-03: "show the
+  // 'older' sessions after all the pinned and grouped ones"). A pin is a statement
+  // about where a row belongs, and it outranks the clock — that is the whole point
+  // of pinning one.
+  const pinRank = item => (item.kind === 'group' ? -1 : item.session?.pinned ? 0 : 1)
 
   return items.sort(
     (a, b) =>
       rank(a) - rank(b) ||
+      pinRank(a) - pinRank(b) ||
       bucketRank(a) - bucketRank(b) ||
       b.at - a.at ||
       String(a.profile).localeCompare(String(b.profile)) ||
@@ -8460,16 +8577,34 @@ function flatSessionItems({
  *  divider is indented to the rows it separates and carries the box's id so the
  *  two kinds are never confused.
  */
-function BucketDivider({ bucket, count, inside, t }) {
+function BucketDivider({ bucket, collapsed = false, count, inside, onToggle, t }) {
   return jsxs(
-    'div',
+    // The heading IS the handle (the user, 2026-12-03: "make the sections (running,
+    // read, etc.) collapsible"): the caret and the label are one press, and the
+    // count stays visible so a folded section still says how much is inside.
+    'button',
     {
+      'aria-expanded': collapsed ? 'false' : 'true',
       'data-divider': bucket,
+      // `data-divider-in` must stay ADJACENT to `data-divider`: the two together
+      // are how a box's divider is told apart from the list's own.
       'data-divider-in': inside ? String(inside) : undefined,
+      'data-divider-collapsed': collapsed ? 'true' : 'false',
       className: inside
-        ? 'mt-1 flex min-w-0 items-center gap-1.5 border-t border-(--ui-stroke-secondary) px-1 pt-1.5 pb-0.5'
-        : 'mt-1 flex min-w-0 items-center gap-1.5 border-t border-(--ui-stroke-secondary) px-2 pt-2 pb-0.5',
+        ? 'mt-1 flex w-full min-w-0 items-center gap-1.5 border-t border-(--ui-stroke-secondary) px-1 pt-1.5 pb-0.5 text-left hover:bg-(--chrome-action-hover)'
+        : 'mt-1 flex w-full min-w-0 items-center gap-1.5 border-t border-(--ui-stroke-secondary) px-2 pt-2 pb-0.5 text-left hover:bg-(--chrome-action-hover)',
+      onClick: () => onToggle?.(bucket, inside || null),
+      type: 'button',
       children: [
+        jsx(
+          'span',
+          {
+            'aria-hidden': 'true',
+            className: 'shrink-0 text-(--ui-text-quaternary)',
+            children: jsx(Codicon, { name: collapsed ? 'chevron-right' : 'chevron-down', width: 10 }, 'caret')
+          },
+          'caret'
+        ),
         jsx(
           'span',
           {
@@ -8746,6 +8881,8 @@ function ProfileRail({
   onNewSession,
   onPick,
   onReorder,
+  onReorderSection,
+  onReorderSectionOnProfile,
   onToggleGroup,
   profiles,
   selected,
@@ -8775,7 +8912,7 @@ function ProfileRail({
     setOver(null)
   }
 
-  const beginRailDrag = (event, name) => {
+  const beginRailDrag = (event, token) => {
     if (event.pointerType === 'mouse' && event.button !== 0) {
       return
     }
@@ -8790,15 +8927,15 @@ function ProfileRail({
           return
         }
 
-        heldRef.current = name
+        heldRef.current = token
         draggedRef.current = true
-        setHeld(name)
+        setHeld(token)
       }
 
       setPoint({ x: ev.clientX, y: ev.clientY })
 
       const under = document.elementFromPoint?.(ev.clientX, ev.clientY)
-      const target = railDragTarget({ clientY: ev.clientY, name, under })
+      const target = railDragTarget({ clientY: ev.clientY, token, under })
 
       if (target) {
         overRef.current = target
@@ -8815,11 +8952,23 @@ function ProfileRail({
 
       const dragged = heldRef.current
       const target = overRef.current
+      const kind = railTokenKind(dragged)
+      const id = railTokenId(dragged)
 
-      if (dragged && target?.groupId) {
-        onFileInto?.(dragged, target.groupId)
-      } else if (dragged && target) {
-        onReorder?.(dragged, target.name, target.before)
+      if (!dragged || !target) {
+        endDrag()
+
+        return
+      }
+
+      if (kind === 'profile' && target.groupId) {
+        onFileInto?.(id, target.groupId)
+      } else if (kind === 'profile' && target.name) {
+        onReorder?.(id, target.name, target.before)
+      } else if (kind === 'group' && target.sectionId) {
+        onReorderSection?.(id, target.sectionId, target.before)
+      } else if (kind === 'group' && target.profileName) {
+        onReorderSectionOnProfile?.(id, target.profileName, target.before)
       }
 
       endDrag()
@@ -8850,9 +8999,9 @@ function ProfileRail({
         // so "All" stays the fixed head of the rail.
         ...(row
           ? {
-              'data-rail-drag': held === row.name ? 'true' : 'false',
+              'data-rail-drag': held === railToken('profile', row.name) ? 'true' : 'false',
               'data-rail-item': row.name,
-              onPointerDown: event => beginRailDrag(event, row.name)
+              onPointerDown: event => beginRailDrag(event, railToken('profile', row.name))
             }
           : {}),
         'data-profile-filter': key || 'all',
@@ -8860,7 +9009,7 @@ function ProfileRail({
         className: cn(
           'flex shrink-0 flex-col items-center rounded-md px-0.5 py-0.5',
           isOn(key) ? 'ring-2 ring-(--ui-accent)' : 'hover:bg-(--chrome-action-hover)',
-          held === row?.name && 'opacity-60',
+          held === railToken('profile', row?.name) && 'opacity-60',
           // The landing stripe: the same before/after grammar the rows use.
           over?.name === row?.name && 'bg-(--chrome-action-hover)'
         ),
@@ -8939,27 +9088,19 @@ function ProfileRail({
   // `before` is a BOOLEAN — the pointer is over that disc's top half (insert ahead of
   // it) or its bottom half (insert behind it, i.e. ahead of the NEXT visible disc).
   // Reading `over.before` as a name was the bug that made this invisible.
-  const visibleNames = []
+  // PROFILE DISCS AND FOLDERS are the same kind of thing to a drag: both are
+  // slots in one column, so the gap and the lift are computed over the pair
+  // (the user, 2026-12-03: the animation must work for both).
+  const visibleSlots = railSlots(blocks)
 
-  for (const block of blocks || []) {
-    if (block.kind === 'profile') {
-      // A profile block carries the row, not a name (`railBlocks`: `{kind:'profile', row}`).
-      visibleNames.push((block.row || block).name)
-    } else if (!block.collapsed) {
-      for (const member of block.rows || []) {
-        visibleNames.push(member.name)
-      }
-    }
-  }
-
-  const gapBeforeName = railGapBefore({ held, order: visibleNames, over })
+  const gapBeforeName = railGapBefore({ held, order: visibleSlots, over })
   // The gap is split across BOTH sides of the pointer (the user, 2026-12-01: "would it
   // be possible to animate the top and bottom unselected profiles"): the disc below
   // takes half as margin, the disc above lifts by the other half. Above cannot move
   // by margin — that would need negative space at the top of the scroll column — so
   // it lifts by transform, which costs no layout.
   const gapHalf = RAIL_MAKE_WAY / 2
-  const liftName = gapBeforeName ? visibleNames[visibleNames.indexOf(gapBeforeName) - 1] || null : null
+  const liftName = gapBeforeName ? visibleSlots[visibleSlots.indexOf(gapBeforeName) - 1] || null : null
 
   return jsx(
     'div',
@@ -9005,8 +9146,9 @@ function ProfileRail({
             // shifts and the landing place is visible before the drop (the user,
             // 2026-12-01: "the other profiles should make way ... to show the user where
             // it's going to be placed").
-            const makeWay = Boolean(held) && String(gapBeforeName || '') === String(row.name)
-            const lift = Boolean(held) && String(liftName || '') === String(row.name)
+            const slot = railToken('profile', row.name)
+            const makeWay = Boolean(held) && String(gapBeforeName || '') === slot
+            const lift = Boolean(held) && String(liftName || '') === slot
 
             return [
               jsx(
@@ -9040,38 +9182,93 @@ function ProfileRail({
             ]
           }
 
+          // The folder is a SLOT too: it makes way and lifts by the same numbers
+          // a disc does, and it is dragged by the same gesture — press it and move.
+          const slot = railToken('group', block.id)
+          const makeWay = Boolean(held) && String(gapBeforeName || '') === slot
+          const lift = Boolean(held) && String(liftName || '') === slot
+          const rollup = folderRollup(block.rows, dots)
+
           return [
             // A GROUP HEAD: click folds it, and only the head does — a disc's click
             // stays the FILTER (that division is the whole design). Dropping a
-            // profiledisc on it files the profile in.
+            // profiledisc on it files the profile in; dragging the folder itself
+            // re-orders the sections (the user, 2026-12-03: "allow the re-sorting of
+            // folders").
             jsx(
+              'div',
+              {
+                'aria-hidden': makeWay ? 'true' : undefined,
+                className: 'relative w-full shrink-0',
+                style: {
+                  marginTop: makeWay ? gapHalf : 0,
+                  transform: lift ? `translateY(-${gapHalf}px)` : undefined,
+                  transition: 'margin-top 150ms ease-out, transform 150ms ease-out'
+                },
+                children: jsx(
               'button',
               {
                 'aria-expanded': block.collapsed ? 'false' : 'true',
-                'aria-label': `${block.name} (${block.count})`,
+                'aria-label': railTitle(`${block.name} (${block.count})`, rollup, t),
                 'data-rail-group': block.id,
                 'data-rail-group-collapsed': block.collapsed ? 'true' : 'false',
+                'data-rail-drag': held === slot ? 'true' : 'false',
+                onPointerDown: event => beginRailDrag(event, slot),
                 className: cn(
                   'relative flex shrink-0 flex-col items-center rounded-md px-0.5 py-0.5',
                   'hover:bg-(--chrome-action-hover)',
-                  over?.groupId === block.id && 'ring-2 ring-(--ui-accent)'
+                  over?.groupId === block.id && 'ring-2 ring-(--ui-accent)',
+                  held === slot && 'opacity-60'
                 ),
-                onClick: () => onToggleGroup?.(block.id),
-                title: `${block.name} — ${block.count}`,
+                onClick: () => {
+                  // A press that became a drag is not a fold.
+                  if (draggedRef.current) {
+                    draggedRef.current = false
+
+                    return
+                  }
+
+                  onToggleGroup?.(block.id)
+                },
+                title: railTitle(`${block.name} (${block.count})`, rollup, t),
                 type: 'button',
                 children: [
-                  jsx(
+                  jsxs(
                     'span',
                     {
-                      'aria-hidden': 'true',
-                      className: 'flex items-center justify-center text-(--ui-text-secondary)',
-                      style: {
-                        borderRadius: AVATAR_RADIUS,
-                        background: 'var(--chrome-action-hover)',
-                        height: RAIL_FACE,
-                        width: RAIL_FACE
-                      },
-                      children: jsx(Codicon, { name: block.collapsed ? 'folder' : 'folder-opened' }, 'glyph')
+                      className: 'relative flex items-center justify-center',
+                      style: { borderRadius: AVATAR_RADIUS },
+                      children: [
+                        jsx(
+                          'span',
+                          {
+                            'aria-hidden': 'true',
+                            className: 'flex items-center justify-center text-(--ui-text-secondary)',
+                            style: {
+                              borderRadius: AVATAR_RADIUS,
+                              background: 'var(--chrome-action-hover)',
+                              height: RAIL_FACE,
+                              width: RAIL_FACE
+                            },
+                            children: jsx(Codicon, { name: block.collapsed ? 'folder' : 'folder-opened' }, 'glyph')
+                          },
+                          'face'
+                        ),
+                        // The folder's own light: the most urgent one inside it.
+                        jsx(
+                          'span',
+                          {
+                            'aria-hidden': 'true',
+                            'data-rail-dot': rollup.state,
+                            className: cn(
+                              'absolute -top-0.5 -right-0.5 size-2 rounded-full ring-2 ring-(--ui-bg-primary)',
+                              ROLLUP_DOT[rollup.state],
+                              rollup.pulse && rollup.state === 'idle' && 'animate-pulse'
+                            )
+                          },
+                          'light'
+                        )
+                      ]
                     },
                     'face'
                   ),
@@ -9090,6 +9287,9 @@ function ProfileRail({
                 ]
               },
               `rail-group-${block.id}`
+                )
+              },
+              `slot-${slot}`
             ),
             // The members, drawn ONLY while the group is open — collapsing is
             // exactly "they expand to show the profile list of that group".
@@ -9120,7 +9320,26 @@ function ProfileRail({
                 className: 'pointer-events-none fixed z-50 opacity-90',
                 style: { left: point.x - RAIL_FACE / 2, top: point.y - RAIL_FACE / 2 },
                 children: (() => {
-                  const row = (profiles || []).find(entry => entry.name === held)
+                  const id = railTokenId(held)
+
+                  if (railTokenKind(held) === 'group') {
+                    return jsx(
+                      'span',
+                      {
+                        className: 'flex items-center justify-center text-(--ui-text-secondary)',
+                        style: {
+                          borderRadius: AVATAR_RADIUS,
+                          background: 'var(--chrome-action-hover)',
+                          height: RAIL_FACE,
+                          width: RAIL_FACE
+                        },
+                        children: jsx(Codicon, { name: 'folder', width: 16 }, 'glyph')
+                      },
+                      'ghost-folder'
+                    )
+                  }
+
+                  const row = (profiles || []).find(entry => entry.name === id)
 
                   return row ? jsx(Avatar, { row, size: RAIL_FACE }) : null
                 })()
@@ -9164,6 +9383,7 @@ function PersoList({
   // The dividers are made of this: one state per session, from the same sweep
   // that paints the dots.
   const states = useValue($sessionStates)
+  const folds = useValue($bucketFolds)
   // What he has opened, and what is open RIGHT NOW (the app's own focus): the
   // two facts that turn core's stale `unread` into an honest Read.
   const seen = useValue($seen)
@@ -9238,9 +9458,13 @@ function PersoList({
             }
           )
 
+          const folded = bucketFolded(folds, item.bucket, null)
+
           if (!opens) {
-            return jsx('div', { className: 'grid min-w-0 grid-cols-1', children: withCut(item.profile, item.session, row) },
-              `flat-${item.profile}-${item.session?.id}`)
+            return folded
+              ? null
+              : jsx('div', { className: 'grid min-w-0 grid-cols-1', children: withCut(item.profile, item.session, row) },
+                  `flat-${item.profile}-${item.session?.id}`)
           }
 
           return jsxs(
@@ -9248,8 +9472,18 @@ function PersoList({
             {
               className: 'grid min-w-0 grid-cols-1',
               children: [
-                jsx(BucketDivider, { bucket: item.bucket, count, t }, `divider-${item.bucket}`),
-                withCut(item.profile, item.session, row)
+                jsx(
+                  BucketDivider,
+                  {
+                    bucket: item.bucket,
+                    collapsed: folded,
+                    count,
+                    onToggle: toggleBucketFold,
+                    t
+                  },
+                  `divider-${item.bucket}`
+                ),
+                folded ? null : withCut(item.profile, item.session, row)
               ]
             },
             `flat-${item.profile}-${item.session?.id}`
@@ -9323,10 +9557,17 @@ function PersoList({
               bucketSessions(block.sessions, states, seen, focusedId).flatMap(group => [
                 jsx(
                   BucketDivider,
-                  { bucket: group.bucket, count: group.rows.length, inside: block.id, t },
+                  {
+                    bucket: group.bucket,
+                    collapsed: bucketFolded(folds, group.bucket, block.id),
+                    count: group.rows.length,
+                    inside: block.id,
+                    onToggle: toggleBucketFold,
+                    t
+                  },
                   `div-${block.id}-${group.bucket}`
                 ),
-                ...group.rows.map(session =>
+                ...(bucketFolded(folds, group.bucket, block.id) ? [] : group.rows).map(session =>
                   jsx(
                     'div',
                     {
@@ -10573,13 +10814,59 @@ function AddProfilesDialog({ onClose, onToggle, open, profiles, section }) {
  *  Pure — the caller reads the element with `document.elementFromPoint`, so a test
  *  can drive every branch without a browser (the gesture itself is only wiring).
  */
-function railDragTarget({ clientY, name, under }) {
+/** The rail's slots, in draw order: a profile disc or a group head. The gap and
+ *  the lift are computed over THIS list, which is what makes a folder animate
+ *  exactly like a profile (the user, 2026-12-03: "make sure the vertical rail drag
+ *  and drop animations work for both profiles and folders"). A token carries the
+ *  KIND, because a profile and a group can carry the same string. */
+const railToken = (kind, id) => `${kind}:${String(id)}`
+const railTokenKind = token => String(token || '').split(':')[0]
+const railTokenId = token => String(token || '').slice(String(token || '').indexOf(':') + 1)
+
+function railSlots(blocks) {
+  const slots = []
+
+  for (const block of blocks || []) {
+    if (block.kind === 'profile') {
+      slots.push(railToken('profile', (block.row || block).name))
+    } else {
+      slots.push(railToken('group', block.id))
+
+      if (!block.collapsed) {
+        for (const member of block.rows || []) {
+          slots.push(railToken('profile', member.name))
+        }
+      }
+    }
+  }
+
+  return slots
+}
+
+/** What is under the pointer, as a value. A group head answers differently
+ *  depending on what is HELD: a profile lands IN it, a group lands BESIDE it. */
+function railDragTarget({ clientY, token, under }) {
+  const draggedKind = railTokenKind(token)
   const hitGroup = under?.closest?.('[data-rail-group]')
 
   if (hitGroup) {
     const groupId = hitGroup.getAttribute('data-rail-group')
 
-    return groupId ? { groupId } : null
+    if (!groupId) {
+      return null
+    }
+
+    if (draggedKind === 'group') {
+      if (groupId === railTokenId(token)) {
+        return null
+      }
+
+      const box = hitGroup.getBoundingClientRect?.()
+
+      return { before: box ? clientY < box.top + box.height / 2 : true, sectionId: groupId }
+    }
+
+    return { groupId }
   }
 
   const hitItem = under?.closest?.('[data-rail-item]')
@@ -10590,7 +10877,7 @@ function railDragTarget({ clientY, name, under }) {
 
   const target = hitItem.getAttribute('data-rail-item')
 
-  if (!target || target === name) {
+  if (!target) {
     return null
   }
 
@@ -10600,7 +10887,15 @@ function railDragTarget({ clientY, name, under }) {
     return null
   }
 
-  return { before: clientY < box.top + box.height / 2, name: target }
+  const before = clientY < box.top + box.height / 2
+
+  if (draggedKind === 'group') {
+    // A folder dropped on a profile disc: the profile's section is the anchor —
+    // handled by the pane, which knows which section that profile is in.
+    return { before, profileName: target }
+  }
+
+  return target === railTokenId(token) ? null : { before, name: target }
 }
 
 /**
@@ -10610,15 +10905,27 @@ function railDragTarget({ clientY, name, under }) {
  * disc). Pure, so the landing slot is testable without a pointer or a layout.
  */
 function railGapBefore({ held, order, over }) {
-  if (!held || !over?.name) {
+  if (!held || !over) {
+    return null
+  }
+
+  const target = over.sectionId
+    ? railToken('group', over.sectionId)
+    : over.name
+      ? railToken('profile', over.name)
+      : ''
+
+  // Only a SAME-KIND drop re-orders, and only a re-order opens a gap. Dropping a
+  // profile onto a folder is a filing (the ring marks it), not an insertion.
+  if (!target || railTokenKind(held) !== railTokenKind(target)) {
     return null
   }
 
   if (over.before) {
-    return String(over.name)
+    return target
   }
 
-  const at = (order || []).indexOf(String(over.name))
+  const at = (order || []).indexOf(target)
 
   return at >= 0 && at + 1 < (order || []).length ? order[at + 1] : null
 }
@@ -14246,6 +14553,7 @@ function MessengerPane() {
   // roster rows read, so a disc and a row can never disagree.
   const persoProfile = useValue($persoProfile)
   const profileDots = useValue($profileDots)
+  const railSectionOrder = useValue($railSectionOrder)
   const openNames = rows.map(row => row.name).sort()
   const sessions = useQuery({
     queryKey: [ID, 'sessions', openNames.join('|'), FLAT_FETCH],
@@ -15078,10 +15386,11 @@ function MessengerPane() {
       }
     }
 
-    const railSections = [
-      ...botSections,
-      ...(model.sections || []).filter(section => !botSections.some(mine => mine.id === section.id))
-    ]
+    const railSections = orderSections(
+      [...botSections, ...(model.sections || []).filter(section => !botSections.some(mine => mine.id === section.id))],
+      railSectionOrder
+    )
+    const railSectionIds = railSections.map(section => String(section.id))
     const railFiled = { ...botFiled, ...filedByProfile }
 
     body = jsxs('div', {
@@ -15131,6 +15440,18 @@ function MessengerPane() {
           onPick: setPersoProfile,
           onReorder: (name, targetName, before) =>
             setProfileOrder(moveProfileOrder(profileOrder, rows, name, targetName, before)),
+          // A folder dropped on another folder re-orders the RAIL's column (see
+          // $railSectionOrder). A folder dropped on a PROFILE disc lands beside
+          // that profile's own folder, which is the only anchor the column has.
+          onReorderSection: (id, onto, before) =>
+            setRailSectionOrder(reorderSectionIds(railSectionIds, id, onto, before)),
+          onReorderSectionOnProfile: (id, profileName, before) => {
+            const onto = String(railFiled[profileName] || '')
+
+            if (onto && onto !== String(id)) {
+              setRailSectionOrder(reorderSectionIds(railSectionIds, id, onto, before))
+            }
+          },
           profiles: orderProfiles(rows, profileOrder),
           selected: railProfile,
           t
@@ -15798,6 +16119,17 @@ export const __internals = {
   isBotChatSession,
   listedSessionRows,
   railGapBefore,
+  railSlots,
+  railToken,
+  railTokenId,
+  railTokenKind,
+  folderRollup,
+  orderSections,
+  reorderSectionIds,
+  bucketFolded,
+  bucketFoldKey,
+  toggleBucketFold,
+  $bucketFolds,
   pickerGroups,
   railDragTarget,
   $newSessionOpen,

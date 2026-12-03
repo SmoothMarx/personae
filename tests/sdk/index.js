@@ -94,6 +94,14 @@ export const host = {
 
     const responder = h.responses[method]
 
+    // A `session.list` for ONE profile is the same rows the persisted door
+    // serves for it: the pane reads either, and a test that seeded
+    // `h.sessions.byProfile` may not care which door asked. An explicit
+    // responder still wins.
+    if (responder === undefined && method === 'session.list' && params?.profile) {
+      return h.sessions.byProfile?.[params.profile] || { sessions: [] }
+    }
+
     if (typeof responder === 'function') {
       return responder(params)
     }
