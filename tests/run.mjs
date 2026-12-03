@@ -1326,7 +1326,7 @@ const TOP_LEVEL = [
   'Open',
   'Session',
   'Apropos (On that topic, beta)',
-  'Move to project',
+  'Group',
   'Appearance',
   'Assign to project'
 ]
@@ -1375,16 +1375,17 @@ check(
   'Apropos (On that topic) offers the transcript verb, and no group to create',
   menuLabel(sessionMenu, 'From this session') && !menuLabel(sessionMenu, 'Create group')
 )
-// SUPERSEDED IN PLACE (2.4.0): the Group menu is "Move to project" and only that
-// — creating, naming and deleting a box belong to the desktop's projects, not to
-// this pane. The filing list itself only renders once the profile HAS boxes (a
-// projects.tree answer), which this fixture does not provide, so the trigger is
-// asserted here and the entries where a tree exists (see the parity section).
+// SUPERSEDED IN PLACE (2.12.22): 2.4.0 had removed creation from this menu while
+// the desktop's project tree was believed to own the boxes. The tree stopped
+// minting groups in 2.12.10 and the user went looking for the verb (2026-12-03:
+// "I'm not able to create groups for sessions. there is no right-click menu
+// option"), so Group is the pane's own noun again: create one from this session,
+// or file the session into one that exists.
 check(
-  'the filing menu is Move to project — no creation verb survives',
-  isSubmenuTrigger(sessionMenu, 'Move to project') &&
-    !menuLabel(sessionMenu, 'New session group') &&
-    !menuLabel(sessionMenu, 'Move to group')
+  'the Group menu creates a group AND files into an existing one',
+  isSubmenuTrigger(sessionMenu, 'Group') &&
+    menuLabel(sessionMenu, 'New session group') &&
+    !menuLabel(sessionMenu, 'Move to project')
 )
 check('Appearance is a submenu', isSubmenuTrigger(sessionMenu, 'Appearance'))
 check('Assign to project is a submenu', isSubmenuTrigger(sessionMenu, 'Assign to project'))
@@ -1418,7 +1419,8 @@ const SESSION_GLYPHS = {
   'In new tab': 'browser',
   'In new window': 'link-external',
   'Mark as unread': 'mail',
-  'Move to project': 'move',
+  Group: 'folder',
+  'New session group': 'new-folder',
   Open: 'browser',
   'Rename…': 'edit',
   Select: 'check',
@@ -3754,16 +3756,19 @@ check(
   })()
 )
 check(
-  'the shipped menu builds that payload from the ROW, and never offers Home',
+  'the shipped Group menu files into a real group, and can undo it',
   (() => {
     // `src` is read further down the file, so read it here rather than trip TDZ.
     const shipped = readFileSync(new URL('./plugin.js', import.meta.url), 'utf8')
 
     return (
-      shipped.includes('onMoveGroup(sessionMoveTarget(storedId, entry.id))') &&
-      // Home is where sessions with NO project live: there is nothing to move TO,
-      // so it is filtered out of the filing list rather than offered and refused.
-      shipped.includes("filter(entry => String(entry.id) !== NO_PROJECT_ID)") &&
+      // the entries carry the group id the row was drawn with
+      shipped.includes('onFileGroup?.(entry.id, groupTargets)') &&
+      // creating from a row goes through the one create path (which also opens
+      // the profile box the new group lands in)
+      shipped.includes('onCreateGroup: ids => createGroupHere(profile, ids)') &&
+      // and the way out of a group is offered on a filed row
+      shipped.includes("menuGlyph('close', 'Remove from group')") &&
       !shipped.includes('onMoveGroup(entry.id)')
     )
   })()
@@ -6206,23 +6211,21 @@ check(
   'both menus offer the child verb — "New child session" on an Apropos group',
   kebab.includes('>New child session (beta)<') && headerMenu.includes('>New child session (beta)<')
 )
-// SUPERSEDED IN PLACE (2.4.0): the filing list is the pane's PROJECT boxes, so
-// with no `projects.tree` answer there is a trigger and nothing to put under it —
-// which is the correct render, not a broken one. The populated case is asserted
-// where a tree exists (see the compaction block, which seeds one).
+// SUPERSEDED IN PLACE (2.12.22): the Group noun is the pane's own again, so a row
+// with no group of its own still offers the creation verb — that is the whole
+// complaint it answers ("there is no right-click menu option").
 check(
-  'the filing trigger is Move to project — creation verbs are gone',
+  'a row with no groups yet still offers New session group',
   (() => {
     const withGroups = renderZulu()
 
     return (
-      menuLabel(withGroups, 'Move to project') &&
-      glyphFor(withGroups, 'Move to project') === 'move' &&
-      !menuLabel(withGroups, 'New session group') &&
-      !menuLabel(withGroups, 'Move to group')
+      isSubmenuTrigger(withGroups, 'Group') &&
+      glyphFor(withGroups, 'Group') === 'folder' &&
+      menuLabel(withGroups, 'New session group')
     )
   })(),
-  `Move to project: ${glyphFor(renderZulu(), 'Move to project')}`
+  `Group: ${glyphFor(renderZulu(), 'Group')}`
 )
 
 // 6. VIEW HIDDEN. The reviewer, 2026-10-10: "next to View All and View Archives,
@@ -10986,10 +10989,10 @@ check(
 )
 
 check(
-  'the open animation is real: staggered, on the members, quiet when asked',
+  'the open is a dealt deck: pivoted cards, staggered, quiet when asked',
   /pourOutMembers\(railRef\.current, opened\)/.test(SRC) &&
     /node\.animate\?\.\(/.test(SRC) &&
-    /delay: Math\.min\(index \* 26, 180\)/.test(SRC) &&
+    /delay: Math\.min\(index \* 34, 240\)/.test(SRC) &&
     /prefers-reduced-motion: reduce/.test(SRC) &&
     SRC.includes("'data-rail-member-index'"),
   'no staggered Web Animation wired to the folder open'

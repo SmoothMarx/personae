@@ -506,7 +506,7 @@ const AVATAR_ROW_SIZE = 17
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.12.21'
+const BUILD = '2.12.22'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 14
@@ -2280,6 +2280,15 @@ function createGroupHere(profile, sessionIds, options) {
   }
 
   return made
+}
+
+/** File sessions into an existing group from a MENU (the drag path lives in the
+ *  pane). `null` unfiles, which is the same verb the group box offers. */
+function fileIntoSessionGroup(profile, groupId, sessionIds) {
+  moveSessionsToGroup(profile, sessionIds, groupId)
+  refreshGroupedSessionLists()
+
+  return groupId
 }
 
 function createGroupNow(profile, sessionIds, options) {
@@ -7307,6 +7316,14 @@ function SessionRow({
   group,
   groups,
   onMoveGroup,
+  // Making a group OUT OF THIS SESSION (or out of the ticked set) is a verb of its
+  // own, not a side effect of filing into an existing one (the user, 2026-12-03:
+  // "I'm not able to create groups for sessions. there is no right-click menu
+  // option"). `onCreateGroup` receives the ids the menu acts on.
+  onCreateGroup,
+  onFileGroup,
+  // The tick set, so a menu opened over a selection makes one group of it.
+  tickedKeys,
   // Optional: the caller wants to know the row was OPENED (the flat list records
   // the read watermark here). Absent, the row opens exactly as before.
   onOpen,
@@ -7341,6 +7358,10 @@ function SessionRow({
   const colors = useValue($sessionColors)
   const storedId = String(session?.id || '')
   const openId = String(session?.resolved_id || storedId)
+  // What the Group verbs act on: the ticked set when this row belongs to one,
+  // else the row itself. Same rule as filing, so a menu opened over a selection
+  // can no more half-create a group than it could half-move one.
+  const groupTargets = sessionGroupMoveTargets({ profile, selectedKeys: tickedKeys, sessionId: storedId })
   const title = sessionLabel(session)
   // A menu opened on a TICKED row, mid-selection, must not offer a verb that can
   // only consult that row: `aproposSession` pins ONE parent id, so choosing it
@@ -8019,40 +8040,73 @@ function SessionRow({
             },
             'apropos-sub'
           ),
-          // 5. Project — filing, and only filing. 2.4.0: the boxes ARE the
-          // desktop's projects, so this is `Move to project`, and the move is
-          // `session.workspace.move` — the same RPC the sidebar's own grouping
-          // follows. There is no "new group" here: a project box is not ours to
-          // create, name or delete (the user, 2026-11-30: the groups are "mirrored
-          // from the actual desktop, rather than creating different types of
-          // groups"). Home is deliberately absent: it is where sessions with no
-          // project live, so there is nothing to move TO.
+          // 5. Group — the pane's OWN session groups: create one from this
+          // session (or from the ticked set), or file it into one that exists.
+          // 2.4.0 had turned this slot into "Move to project" while the desktop's
+          // project tree was believed to own the boxes; the tree stopped making
+          // groups (2.12.10) and the user went looking for the verb and could not
+          // find it (2026-12-03: "there is no right-click menu option"). Naming,
+          // creating and deleting a group are the user's, here.
           jsxs(
             ContextMenuSub,
             {
               children: [
-                jsx(ContextMenuSubTrigger, { children: menuGlyph('move', 'Move to project') }, 'group-trigger'),
+                jsx(ContextMenuSubTrigger, { children: menuGlyph('folder', 'Group') }, 'group-trigger'),
                 jsx(
                   ContextMenuSubContent,
                   {
-                    children: (groups || [])
-                      .filter(entry => String(entry.id) !== NO_PROJECT_ID)
-                      .map(entry =>
+                    children: [
+                      jsx(
+                        ContextMenuItem,
+                        {
+                          disabled: !onCreateGroup,
+                          onSelect: () => onCreateGroup?.(groupTargets),
+                          children: menuGlyph('new-folder', 'New session group')
+                        },
+                        'group-new'
+                      ),
+                      (groups || []).length ? jsx(ContextMenuSeparator, {}, 'group-sep') : null,
+                      ...(groups || []).map(entry =>
                         jsx(
                           ContextMenuItem,
                           {
-                            onSelect: () => onMoveGroup(sessionMoveTarget(storedId, entry.id)),
-                            children: entry.name
+                            disabled: !onFileGroup,
+                            onSelect: () => onFileGroup?.(entry.id, groupTargets),
+                            children: [
+                              // A tick shows where the session already is, so the
+                              // list answers "which one am I in" without opening it.
+                              jsx(
+                                'span',
+                                {
+                                  className: 'mr-1.5 inline-block w-3 shrink-0 text-(--ui-accent)',
+                                  children: String(entry.id) === String(group || '') ? '\u2713' : ''
+                                },
+                                'tick'
+                              ),
+                              jsx('span', { children: entry.name }, 'label')
+                            ]
                           },
-                          `moveto-${entry.id}`
+                          `group-${entry.id}`
                         )
-                      )
+                      ),
+                      group
+                        ? jsx(
+                            ContextMenuItem,
+                            {
+                              disabled: !onFileGroup,
+                              onSelect: () => onFileGroup?.(null, groupTargets),
+                              children: menuGlyph('close', 'Remove from group')
+                            },
+                            'group-none'
+                          )
+                        : null
+                    ]
                   },
-                  'moveto-body'
+                  'group-body'
                 )
               ]
             },
-            'moveto-sub'
+            'group-sub'
           ),
           // 6. Appearance — as it was.
           jsxs(
@@ -8888,6 +8942,11 @@ function PersoRow({
       ),
       group: groupId || null,
       groups: profileSessionGroups(groupState, profile).groups,
+      // The Group menu's creation verb, and its filing verb: both land on the
+      // pane's own store, so the row menu and the group box never disagree.
+      onCreateGroup: ids => createGroupHere(profile, ids),
+      onFileGroup: (groupId, ids) => fileIntoSessionGroup(profile, groupId, ids),
+      tickedKeys: handlers.selectedKeys,
       nowMs,
       onArchiveUpTo: handlers.onArchiveUpTo,
       onCreateAproposGroup: () =>
@@ -9122,15 +9181,27 @@ function pourOutMembers(container, sectionIds) {
 
     node.animate?.(
       [
-        { opacity: 0, transform: 'translateY(-10px) scale(0.88)' },
-        { opacity: 1, transform: 'none' }
+        // A DECK OF CARDS (the user, 2026-12-03: "make it look like it's a deck of
+        // cards sliding from inside the folder"). Each member starts where the
+        // folder's stack sits — behind the folder's own disc, pivoted off its
+        // bottom edge — and fans down into its slot. The pivot is what makes it
+        // read as a card being dealt rather than a row fading in: the top edge
+        // swings further than the bottom, so the card ROTATES out of the deck.
+        {
+          opacity: 0,
+          transform: 'translateY(-26px) scale(0.72) rotate(-7deg)',
+          transformOrigin: '50% 0%'
+        },
+        // Part-way out, still behind its neighbour, straightening up.
+        { opacity: 1, transform: 'translateY(-8px) scale(0.94) rotate(-1.5deg)', offset: 0.55, transformOrigin: '50% 0%' },
+        { opacity: 1, transform: 'none', transformOrigin: '50% 0%' }
       ],
       {
-        // Staggered from the folder's mouth downwards; capped so a big folder
-        // does not turn an open into a slideshow.
-        delay: Math.min(index * 26, 180),
-        duration: 220,
-        easing: 'cubic-bezier(.22, 1, .36, 1)',
+        // Dealt from the folder's mouth downwards; capped so a big folder is a
+        // riffle, not a slideshow.
+        delay: Math.min(index * 34, 240),
+        duration: 300,
+        easing: 'cubic-bezier(.2, .9, .25, 1)',
         fill: 'both'
       }
     )
@@ -9600,7 +9671,10 @@ function ProfileRail({
                     {
                       'data-rail-member': String(block.id),
                       'data-rail-member-index': String(index),
-                      className: 'w-full shrink-0',
+                      // A stacking context and ONE hinge: every card pivots on
+                      // the folder's mouth, so they fan out of the same point.
+                      className: 'relative w-full shrink-0',
+                      style: { transformOrigin: '50% 0%' },
                       children: disc(
                         row.name,
                         jsx(Avatar, { row, size: RAIL_FACE }, 'avatar'),
@@ -14249,6 +14323,9 @@ function SessionListView({
             ),
             group: groupSlice.members[String(session.id)] || null,
             groups: groupSlice.groups,
+            onCreateGroup: ids => createGroupHere(profile, ids),
+            onFileGroup: (groupId, ids) => fileIntoSessionGroup(profile, groupId, ids),
+            tickedKeys: selectedKeys,
             editing: Boolean(
               editingSession &&
                 editingSession.profile === profile &&
