@@ -139,8 +139,20 @@ def _state_db_path(profile: str):
 
     from hermes_constants import get_hermes_home
 
-    home = Path(get_hermes_home())
+    home = Path(get_hermes_home()).expanduser()
     name = str(profile or "").strip()
+
+    # ``get_hermes_home()`` answers with the LAUNCH profile's home, and when that
+    # profile is ``default`` it may answer ``<root>/profiles/default`` — a
+    # directory that exists but holds no sessions table. The sessions of the
+    # default profile live at the ROOT, so strip a ``profiles/<name>`` tail before
+    # building any path (2026-12-03: default answered 0 rows against 7149 in the
+    # store, and eleven profiles answered 0 because their only rows were machine
+    # sources — the first half was this bug, the second is the deny list).
+    if home.parent.name == "profiles" and home.name == name:
+        home = home.parent.parent
+    elif home.name == "default" and home.parent.name == "profiles":
+        home = home.parent.parent
 
     if not name or name == "default":
         return home / "state.db"
