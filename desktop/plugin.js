@@ -552,7 +552,7 @@ const AVATAR_ROW_SIZE = 17
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.12.23'
+const BUILD = '2.12.24'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 14
@@ -9214,6 +9214,28 @@ const DRAG_ARM_PX = 4
  * `filed` is `{profile: sectionId}`, already resolved by the caller from the row
  * document first and the local map second (see groupRows for why). Pure.
  */
+/** The rail's folder list is built from Bot Mode's meta FIRST, then from the
+ *  section store — but a folder's FACE (colour, glyph, picture) only ever lives
+ *  in the store, because profiles' `ui_meta` carries a section's id and name and
+ *  nothing else. Without this the meta-derived copy wins for every folder the
+ *  profiles know about and the rail draws a blank folder while the editor shows
+ *  the picture (Pedro, 2026-12-03: "I'm choosing options in the modal, but
+ *  they're not taking effect on the vertical rail"). The store's name is used
+ *  only when the meta has none. */
+function withSectionFace(sections, stored) {
+  const byId = new Map((stored || []).map(section => [String(section.id), section]))
+
+  return (sections || []).map(section => {
+    const live = byId.get(String(section.id))
+
+    if (!live) {
+      return section
+    }
+
+    return { ...live, name: String(section.name || live.name || '') }
+  })
+}
+
 function railBlocks({ collapsed, filed, order, rows, sections }) {
   const ordered = orderProfiles(rows, order)
   const lists = new Map((sections || []).map(section => [String(section.id), []]))
@@ -16205,7 +16227,10 @@ function MessengerPane() {
     }
 
     const railSections = orderSections(
-      [...botSections, ...(model.sections || []).filter(section => !botSections.some(mine => mine.id === section.id))],
+      withSectionFace(
+        [...botSections, ...(model.sections || []).filter(section => !botSections.some(mine => mine.id === section.id))],
+        model.sections
+      ),
       railSectionOrder
     )
     const railSectionIds = railSections.map(section => String(section.id))
@@ -17088,6 +17113,7 @@ export const __internals = {
   moveSection,
   nextRunOverdueMs,
   FOLDER_ICONS,
+  withSectionFace,
   PROFILE_SWATCHES,
   normalizeSections,
   setSections,
