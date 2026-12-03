@@ -482,7 +482,15 @@ const ARCHIVE_OPEN_KEY = 'personae-archive-open-v1'
  *  desktop.log, which is how a pane can answer a question about ITS OWN runtime
  *  without asking the user to read a screen back. Armed for the profile whose
  *  listing comes back empty while its store plainly holds conversations. */
-const DEBUG_PROFILE_PROBE = true
+const DEBUG_PROFILE_PROBE = false
+
+/** Why the pane's own backend refused a profile, by profile name. A plugin route
+ *  is scoped per profile: Hermes refuses `/api/plugins/<id>/…` for a profile that
+ *  has not enabled the plugin, and the refusal is a bare 404 "Plugin not found"
+ *  that reads exactly like a broken pane. Hold the reason so the empty list can
+ *  name the real fix instead of shrugging (the user, 2026-12-03: profile-e had no
+ *  `personae` in its own `plugins.enabled`, so both doors answered nothing). */
+const doorRefusals = new Map()
 const FLAT_PAGE = 50
 /** How many rows the flat list ASKS each profile for.
  *
@@ -498,7 +506,7 @@ const AVATAR_ROW_SIZE = 17
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.12.19'
+const BUILD = '2.12.20'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 14
@@ -6877,6 +6885,10 @@ async function listConversations(profile, limit = SESSIONS_FILL_CAP, { force = f
       `/conversations?profile=${encodeURIComponent(profile)}&limit=${Number(limit) || SESSIONS_FILL_CAP}`
     )
   } catch (error) {
+    if (force) {
+      doorRefusals.set(String(profile), String(error?.message || error))
+    }
+
     if (DEBUG_PROFILE_PROBE && force) {
       console.error('[personae] conversations door threw ' + JSON.stringify({ message: String(error?.message || error), profile }))
     }
@@ -14813,6 +14825,17 @@ function MessengerPane() {
 
     if (failure) {
       return `${key}: ${failure}`
+    }
+
+    // The backend's own refusal is a better answer than "no sessions": a plugin
+    // route is scoped per profile, and a profile that has not enabled Personae
+    // can never show this pane's data.
+    const refusal = doorRefusals.get(key)
+
+    if (refusal) {
+      return /plugin not found/i.test(refusal)
+        ? `${key}: Personae is not enabled for this profile (hermes -p ${key} config: plugins.enabled)`
+        : `${key}: ${refusal}`
     }
 
     const newest = Number((rows.find(row => String(row.name) === key) || {}).messages) || 0
