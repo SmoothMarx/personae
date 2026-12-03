@@ -1,11 +1,15 @@
 name: personae
-version: 2.12.25
+version: 2.12.26
 description: >-
   A messenger-style roster for Hermes Desktop: one row per profile with its live
-  sessions — and one button away, the same data as Perso, a single flat list of
-  every profile's sessions in activity order. Session boxes ARE the desktop's
-  projects (`projects.tree`), so filing a session is a real workspace move; what
-  the pane keeps is chrome: colour, collapse, order, Apropos.
+  sessions — and one button away, Perso, a single flat list of every profile's
+  sessions in activity order. Profiles are grouped into folders with their own
+  colour, glyph or uploaded picture; sessions are grouped by you, in session groups
+  you create, rename, colour and delete (the pane never mints one itself). Plus
+  search, status lights, multi-select and an Apropos beta that starts a session
+  already knowing the ones you picked. Reads each profile's sessions through the
+  app's own requests; writes only when you click (deletes and archives ask first);
+  no network calls, no telemetry.
 author: SmoothMarx
 license: GPL-3.0-or-later
 homepage: https://github.com/SmoothMarx/personae

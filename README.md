@@ -200,34 +200,35 @@ carries the identity if you'd rather keep the list quiet.
 
 ## 🗂️ Groups
 
-"Group" means one thing in Personae, and it is the desktop's meaning — there are no
-boxes of our invention.
+"Group" means one thing in Personae, and it is yours: a group exists because you made
+it, and it holds what you put in it.
 
-**Profiles** are grouped into named sections, and the section is the same object in
-both panes: file a profile here and it is filed in Bots too. An empty section tells
-you how to fill it instead of looking broken; deleting one never deletes anything.
+**Profile folders.** Profiles are grouped into named folders, and the folder is the same
+object in both panes — file a profile here and it is filed in Bot Mode too. A folder has a
+**face of its own**: a name, a fill colour, a glyph from the codicon set, or a picture you
+upload (downscaled to a 128 px square on the way in, not a photo parked in your settings).
+Right-click a folder in the rail, or use *Edit folder…* on a roster heading, and you get
+the same editor. An empty folder tells you how to fill it instead of looking broken;
+deleting one never deletes anything — its profiles fall back to Unassigned.
 
-**Sessions** are grouped by the **project they live in** — the same project tree the
-Sessions sidebar draws (`projects.tree`), so a box here and a lane there name the same
-thing. The pane does not own that membership: it reads it, and writes the shared box
-document from it. What it keeps of its own is chrome — colour, collapse, order and the
-Apropos flag — all keyed by project id.
+**Session groups.** Right-click any session → **Group ▸ New session group** and the session
+is in it, or use the toolbar's `+` to start an empty one. Groups live in this pane: the
+group holds the membership itself, so a session can sit in a group regardless of the
+project it happens to run in. From the same menu, **Group ▸** lists the groups you have so
+you can file the session into one (a ✓ marks the group it is already in), and
+**Remove from group** unfiles it.
 
-What that changes for a user:
-
-- **Filing is a move.** "Move to project ▸" and dragging a row onto a box issue
-  `session.workspace.move`, exactly like the sidebar: the session really runs there
-  afterwards. Home (the bucket for sessions with no project) is never a target.
-- **A box cannot be renamed or deleted**, because it is not ours: it appears when the
-  project has sessions and empties when they leave. Colour, order and collapse stay.
-- **One box per project.** A box holding sessions from two different projects cannot
-  exist any more — which is the point of "mirrored, not a different type of group".
-- **The first launch after upgrading migrates**: each old group's colour, order,
-  collapse and Apropos flag move to the project most of its members live in, and a
-  group whose members belong nowhere simply disappears (its sessions fall into their
-  real project box).
-
----
+- **Groups are yours to name, colour, order, collapse and delete.** Rename, move up/down,
+  a colour swatch row, and a destructive *Delete group* that unfiles its members and never
+  deletes a session, all live on the group heading's menu.
+- **The toolbar's `+` and a session's menu both make one**, so a group can be born from a
+  session you are looking at or from nothing at all. A new group gets a numbered default
+  name (`Group #1`) and you can rename it immediately.
+- **Apropos groups** are ordinary groups with a mark: the heading's *Apropos this group*
+  turns the group itself into one, and every member then carries a ◆.
+- **The pane never mints groups on its own.** Earlier builds mirrored the desktop's project
+  tree into groups, which minted boxes nobody asked for; that mirror is gone, and the only
+  writer of a group is a person.
 
 ## 🖱️ The menus
 

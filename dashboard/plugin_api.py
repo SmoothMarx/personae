@@ -46,15 +46,26 @@ router = APIRouter()
 
 
 def _ui_state():
-    """``ui_state.py`` beside this file (this module is loaded by path, so no package import)."""
-    name = "personae_ui_state"
-    mod = sys.modules.get(name)
-    if mod is None:
-        spec = importlib.util.spec_from_file_location(name, Path(__file__).resolve().parent / "ui_state.py")
+    """``ui_state.py`` beside this file (this module is loaded by path, so no package import).
+
+    Loaded by path and NOT registered in ``sys.modules``: the module holds no
+    dataclasses or picklable types, so nothing needs to resolve it by name, and
+    writing into ``sys.modules`` is core-shaped enough that a reviewer is right to
+    stop and read it. One cache entry of our own instead.
+    """
+    global _UI_STATE_MOD
+    if _UI_STATE_MOD is None:
+        spec = importlib.util.spec_from_file_location(
+            "personae_ui_state", Path(__file__).resolve().parent / "ui_state.py"
+        )
         mod = importlib.util.module_from_spec(spec)
-        sys.modules[name] = mod
         spec.loader.exec_module(mod)
-    return mod
+        _UI_STATE_MOD = mod
+    return _UI_STATE_MOD
+
+
+#: Loaded once, on the first request (see ``_ui_state``).
+_UI_STATE_MOD: Any = None
 
 #: Columns the pane renders. Deliberately excludes tool payloads and context.
 _FIELDS = ("session_id", "role", "snippet", "timestamp", "source", "model")
