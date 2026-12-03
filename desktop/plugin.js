@@ -481,7 +481,7 @@ const AVATAR_ROW_SIZE = 17
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.12.9'
+const BUILD = '2.12.10'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 14
@@ -1120,6 +1120,17 @@ function loadPrefs() {
     }
     applyPref(HIDDEN_KEY, store?.get?.(HIDDEN_KEY, {}))
     applyPref(APROPOS_KEY, store?.get?.(APROPOS_KEY, {}))
+    // The clean slate, once. Both documents go: a group with no sessions and an
+    // Apropos link pointing at nothing are the two halves of the same mess.
+    if (store && shouldResetGroups(store.get?.(GROUPS_RESET_KEY, false))) {
+      sessionGroups = {}
+      $sessionGroups.set({})
+      $apropos.set({})
+      persist(SESSION_GROUPS_KEY, {})
+      persist(APROPOS_KEY, {})
+      persist(GROUPS_RESET_KEY, true)
+    }
+
     expandedProfiles = normalizeExpanded(store?.get?.(EXPANDED_KEY, {}))
     $expanded.set(expandedProfiles)
     seenSessions = normalizeSeen(store?.get?.(SEEN_KEY, {}))
@@ -1543,6 +1554,19 @@ const NO_PROJECT_LABEL = 'Home'
  *  the document itself is what syncs, and a second machine sees it already
  *  keyed by project id. */
 const PROJECT_GROUPS_MIGRATED_KEY = 'messenger-project-groups-migrated-v1'
+/** One-shot: the group documents were full of boxes nobody made (project paths
+ *  mirrored in on every poll — "hermes-webui", "workspace", ".hermes"). the user,
+ *  2026-12-03: "Reset all sessions groups. I will create new ones from scratch."
+ *  Runs once per device, then never again: a reset the user did not ask for must
+ *  not come back on the next launch. */
+const GROUPS_RESET_KEY = 'personae-groups-reset-2026-12-03'
+
+/** The reset is DONE once, and only a stored `true` may say so: a missing key, a
+ *  null or any other shape means the wipe is still owed. Pure, so the rule is
+ *  pinned rather than inferred from a call site. */
+function shouldResetGroups(stored) {
+  return stored !== true
+}
 let projectGroupsMigrated = {}
 /** Project id → the cwd `session.workspace.move` needs, per profile. Filled from
  *  the same tree read that derives the boxes, so the "Move to project" verb
@@ -1861,6 +1885,13 @@ function markProjectGroupsMigrated(profile) {
  *  something actually changed. Called on the same poll as the session load
  *  (see MessengerPane) — a write per poll is a document that never settles and
  *  a phone that re-syncs forever. Returns whether anything was written. */
+/** Kept as the record of what this pane no longer does, and as the seam the
+ *  harness pins: projectGroups must never be derived into the group document.
+ *  A no-op by design — see the call site's note. */
+function useNoProjectGroups() {
+  return false
+}
+
 function syncProjectGroups({ byProfile, trees }) {
   let next = sessionGroups
   let changed = false
@@ -3460,7 +3491,16 @@ async function writeSectionMembership(profiles, section) {
   await Promise.all(
     (profiles || []).map(async name => {
       const row = rowsByName[String(name)] || null
-      const meta = row && row.botsMeta && typeof row.botsMeta === 'object' ? row.botsMeta : {}
+
+      // No row read yet (the very first tick after a restart): writing now would
+      // replace the profile's whole Bots document — colour, title — with a bare
+      // pointer. The local store already holds the membership; the next tick,
+      // once the roster is known, writes it through.
+      if (!row) {
+        return
+      }
+
+      const meta = row.botsMeta && typeof row.botsMeta === 'object' ? row.botsMeta : {}
       const next = { ...meta }
 
       if (sectionId) {
@@ -3478,6 +3518,48 @@ async function writeSectionMembership(profiles, section) {
       }
     })
   )
+}
+
+/** Adopt the sections Bot Mode already knows about into this pane's own store.
+ *
+ *  The two have written the same grouping since 2.1.0 — Bot Mode's
+ *  `ui_meta['hermes-bots']` and this pane's `messenger-sections-v1` — but only the
+ *  local document was ever READ on boot, so a window that lost its storage showed
+ *  every profile ungrouped again (the user, 2026-12-03: "The profile grouping is not
+ *  saving between restarts"). Now the roster heals the local store from the
+ *  profiles themselves: whichever document survived the restart wins, and they
+ *  agree again before the next draw.
+ */
+function adoptBotSections(rows) {
+  const current = $sections.get()
+  const sections = [...(current.sections || [])]
+  const members = { ...(current.members || {}) }
+  let changed = false
+
+  for (const row of rows || []) {
+    const meta = row?.botsMeta && typeof row.botsMeta === 'object' ? row.botsMeta : {}
+    const id = String(meta.sectionId || '').trim()
+
+    if (!id) {
+      continue
+    }
+
+    if (!sections.some(section => section.id === id)) {
+      sections.push({ id, name: String(meta.sectionName || '').trim() || 'Group' })
+      changed = true
+    }
+
+    if (members[row.name] !== id) {
+      members[row.name] = id
+      changed = true
+    }
+  }
+
+  if (changed) {
+    setSections({ ...current, members, sections })
+  }
+
+  return changed
 }
 
 function moveToSection(profiles, sectionId) {
@@ -3898,6 +3980,7 @@ async function fetchRoster() {
   const rows = Array.isArray(res?.profiles) ? res.profiles : []
   const mapped = rows.map(toRow).filter(row => !row.hidden).sort(compareRows)
 
+  adoptBotSections(mapped)
   trackActivity(mapped, host.state.profile.get())
   // The section writer reads each profile's CURRENT Bots document from here.
   rowsByName = Object.fromEntries(mapped.map(row => [row.name, row]))
@@ -14607,15 +14690,14 @@ function MessengerPane() {
     retry: false
   })
 
-  useEffect(() => {
-    if (!projectTrees.data || !sessions.data) {
-      return
-    }
-
-    // Write only when the derived document differs (see sameProjectGroups): an
-    // unchanged poll costs one compare, not a document write and a phone sync.
-    syncProjectGroups({ byProfile: sessions.data, trees: projectTrees.data })
-  }, [projectTrees.data, sessions.data])
+  // NO PROJECT-DERIVED GROUPS ANY MORE (the user, 2026-12-03: "New session groups
+  // keep appearing, now 'hermes-webui', 'workspace' '.hermes' … A session group is
+  // just a way for the user to group multiple sessions regarding a particular
+  // topic"). The desktop's project tree was being mirrored into the group document
+  // on every poll, so every cwd (a workspace path, ~/.hermes) arrived as a box the
+  // user never made. A group now exists only because someone filed a session into
+  // it — the session menu's Group verbs are the only door.
+  useNoProjectGroups()
   // The flat list's own view state: how many top-level items are drawn
   // ("Show more"), whether the archived section is open, and whether hidden
   // rows are revealed (a GLOBAL door here — there is no profile row to carry a
@@ -16333,6 +16415,10 @@ export const __internals = {
   PROJECT_GROUPS_MIGRATED_KEY,
   carryLegacyChrome,
   deriveProjectGroups,
+  adoptBotSections,
+  shouldResetGroups,
+  syncProjectGroups,
+  useNoProjectGroups,
   loadProjectTrees,
   markProjectGroupsMigrated,
   moveSessionsToProject,
