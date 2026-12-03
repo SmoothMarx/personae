@@ -474,14 +474,21 @@ const OPENED_TTL_MS = 12 * 60 * 60 * 1000
 const SEEN_KEY = 'perso-seen-v1'
 const SEEN_MAX = 400
 const FLAT_PAGE = 50
-const FLAT_FETCH = 60
+/** How many rows the flat list ASKS each profile for.
+ *
+ *  It was 60, and that was the whole "it is still missing sessions" (the user,
+ *  2026-12-03): the flat list sorted 60-per-profile globally and drew 50, so a
+ *  profile with more than 60 conversations silently contributed its sixty most
+ *  recent and no more. "All" now asks for everything a page can hold, and draws
+ *  all of it — the cap belongs to the roster's inline ten, not to this view. */
+const FLAT_FETCH = 500 // == SESSIONS_FILL_CAP, spelled out: that const is declared further down
 /** The picture on a session row. Small enough to repeat on every line, large
  *  enough that a profile is recognisable from its avatar alone. */
 const AVATAR_ROW_SIZE = 17
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.12.11'
+const BUILD = '2.12.12'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 14
@@ -14712,7 +14719,9 @@ function MessengerPane() {
   // ("Show more"), whether the archived section is open, and whether hidden
   // rows are revealed (a GLOBAL door here — there is no profile row to carry a
   // per-profile one).
-  const [flatCap, setFlatCap] = useState(FLAT_PAGE)
+  // The flat list draws EVERY row it fetched: "All" is a statement about the
+  // whole set, not about the first page of it.
+  const [flatCap, setFlatCap] = useState(Number.POSITIVE_INFINITY)
   const [archOpen, setArchOpen] = useState(false)
   const [revealHidden, setRevealHidden] = useState(false)
 
