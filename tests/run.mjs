@@ -210,6 +210,32 @@ const ctx = {
     // The COMPLETE conversation list is a separate door with its own answers: a
     // backend that does not serve it must look UNMOUNTED (the pane then keeps the
     // RPC page), not empty — an empty list would silently erase every session.
+    if (String(path).startsWith('/lights')) {
+      const wanted = new Set(
+        (new URLSearchParams(String(path).split('?')[1] || '').get('live') || '').split(',').filter(Boolean)
+      )
+      const profiles = {}
+      const owners = {}
+
+      for (const [name, page] of Object.entries(h.sessions.byProfile || {})) {
+        const rows = page?.sessions || []
+
+        for (const row of rows) {
+          if (row?.id && wanted.has(String(row.id))) {
+            owners[String(row.id)] = name
+          }
+        }
+
+        profiles[name] = {
+          newest: String(rows[0]?.id || ''),
+          newestAt: Number(rows[0]?.started_at || 0) || (rows.length ? 900 : 0),
+          unread: rows.filter(row => row?.unread === true).length
+        }
+      }
+
+      return { owners, profiles }
+    }
+
     if (String(path).startsWith('/conversations')) {
       const rows = h.rest.conversations?.[profile]
 
@@ -524,13 +550,10 @@ check(
 // state wins, it stays lit while ANY session holds it, and the badge counts what
 // awaits him behind it (§6c narrows the count to waiting + unread).
 
-const roll = __internals.rosterRollups(
-  {
-    alpha: [{ id: 'a1' }, { id: 'a2' }, { id: 'a3', unread: true }],
-    bravo: [{ id: 'b1', unread: true }]
-  },
-  { a1: 'waiting', a2: 'working' }
-)
+const roll = __internals.rollupsFromLights({
+  alpha: { newest: 'a3', newestAt: 900, newestLive: 'working', unread: 1, waiting: 'a1' },
+  bravo: { newest: 'b1', newestAt: 800, newestLive: '', unread: 1, waiting: '' }
+})
 
 check(
   "the aggregate takes the LOUDEST state, not the latest session's",
@@ -553,11 +576,10 @@ check(
   JSON.stringify(roll.bravo)
 )
 
-// The user's own scenario: two sessions waiting, then the newest is answered.
-const halfAnswered = __internals.rosterRollups(
-  { alpha: [{ id: 'a1' }, { id: 'a2' }, { id: 'a3', unread: true }] },
-  { a2: 'waiting' }
-)
+// The user's own scenario: two sessions awaiting him, then the newest is answered.
+const halfAnswered = __internals.rollupsFromLights({
+  alpha: { newest: 'a3', newestAt: 900, newestLive: '', unread: 1, waiting: 'a2' }
+})
 
 check(
   'answering the newest blocked session leaves the row lit for the other one',
@@ -567,20 +589,21 @@ check(
 check(
   'nothing waiting, working or unread is idle — the fallback dot draws',
   (() => {
-    const quiet = __internals.rosterRollups({ alpha: [{ id: 'a1' }, { id: 'a2' }] }, { a1: 'idle' })
+    const quiet = __internals.rollupsFromLights({
+      alpha: { newest: 'a1', newestAt: 900, newestLive: 'idle', unread: 0, waiting: '' }
+    })
 
     return quiet.alpha.state === 'idle' && quiet.alpha.count === 0
   })()
 )
 check(
-  'a stored id two profiles both claim is dropped, never painted twice',
+  'a profile the roster has no session for is idle, never a guess',
   (() => {
-    const shared = __internals.rosterRollups(
-      { alpha: [{ id: 'dup' }], bravo: [{ id: 'dup', unread: true }] },
-      { dup: 'waiting' }
-    )
+    const empty = __internals.rollupsFromLights({
+      alpha: { newest: '', newestAt: 0, newestLive: '', unread: 0, waiting: '' }
+    })
 
-    return shared.alpha.state === 'idle' && shared.bravo.state === 'idle'
+    return empty.alpha.state === 'idle' && empty.alpha.count === 0
   })()
 )
 check(
@@ -605,81 +628,90 @@ check(
     !__internals.LIVE_WORKING.has('waiting')
 )
 
-// The wiring: the roster poll reads BOTH sources and writes the dots. The rows
-// come from `host.listPersistedSessions` — the direct `state.db` read that still
-// carries `unread` — so the harness answers through `h.sessions.byProfile`.
+// The wiring: the poll reads the ROSTER (which already carries each profile's
+// newest stored session) plus the live map, and writes both atoms. It makes NO
+// per-profile store read — `session.list` answers an EMPTY page for most profiles,
+// and trusting it is what left every dot idle beside three green session rows
+// (Pedro, 2026-12-03: "I see no change in the status dots").
 const savedByProfile = h.sessions.byProfile
 
-// The per-profile row read is cached across polls (see dotListCache), so each
-// scenario here starts from a cold cache — otherwise the second poll would
-// answer from the first one's rows and prove nothing.
-__internals.dotListCache.clear()
-
-h.sessions.byProfile = {
-  default: { sessions: [] },
-  zulu: { sessions: [{ id: 'sess-zulu-9' }, { id: 'sess-zulu-8' }] }
-}
 h.responses['session.active_list'] = () => ({
-  sessions: [
-    { session_id: 'rt-9', session_key: 'sess-zulu-9', status: 'waiting' },
-    { session_id: 'rt-8', session_key: 'sess-zulu-8', status: 'waiting' }
-  ]
+  sessions: [{ session_id: 'rt-1', session_key: 'sess-zulu-1', status: 'waiting' }]
 })
+
+const requestsBefore = h.requests.length
 
 await rosterQuery.queryFn()
 
 check(
-  'the roster poll writes the aggregate dot per profile',
-  __internals.$profileDots.get().zulu?.state === 'needs-input' && __internals.$profileDots.get().zulu?.count === 2,
+  'the roster poll lights a profile whose newest session is waiting',
+  __internals.$profileDots.get().zulu?.state === 'needs-input' &&
+    __internals.$profileDots.get().zulu?.count === 1,
   JSON.stringify(__internals.$profileDots.get())
 )
-
-// The load guard: a profile that has not moved must not be re-read on the next
-// tick. Two extra polls of an unchanged roster may not add a single row read.
-// The dot sweep is a `session.list` per profile now (see fetchRoster): count the
-// RPC it actually makes, not the host door it used to use.
-const zuluReads = () =>
-  h.requests.filter(call => call.method === 'session.list' && call.params?.profile === 'zulu').length
-const readsBefore = zuluReads()
-
-await rosterQuery.queryFn()
-
 check(
-  'an unchanged profile is not re-read on the next tick (the dot read is cached)',
-  zuluReads() === readsBefore,
-  `${readsBefore} reads → ${zuluReads()}`
+  '…and remembers WHICH session the light is about, for core to paint',
+  __internals.$profileLights.get().zulu?.newest === 'sess-zulu-1',
+  JSON.stringify(__internals.$profileLights.get().zulu)
+)
+check(
+  '…without asking any store for a page per profile',
+  !h.requests.slice(requestsBefore).some(call => call.method === 'session.list'),
+  JSON.stringify(h.requests.slice(requestsBefore).map(call => call.method))
 )
 
-markup = render()
-
-// One of the two is answered: the row must STAY lit, with the count down to one.
+// NO PROFILE WITHOUT A LIGHT (Pedro, 2026-12-03: "applied to all profiles, with no
+// exception"). The roster cannot name a session for some profiles — their newest
+// rows are machine runs, or the attach could not open the store — so the poll asks
+// the backend for that profile's newest conversation instead of leaving it dark.
+h.responses['profiles.list'] = () => ({
+  profiles: ROSTER.profiles.map(profile => (profile.name === 'default' ? { ...profile, last_session: null } : profile))
+})
+h.rest.conversations = { default: [{ id: 'sess-default-9', last_active: Math.floor(Date.now() / 1000) }] }
 h.responses['session.active_list'] = () => ({
-  sessions: [{ session_id: 'rt-9', session_key: 'sess-zulu-9', status: 'waiting' }]
+  sessions: [{ session_id: 'rt-9', session_key: 'sess-default-9', status: 'waiting' }]
 })
 
 await rosterQuery.queryFn()
+
+check(
+  'a profile the roster cannot name a session for still gets one, from its newest conversation',
+  __internals.$profileLights.get().default?.newest === 'sess-default-9' &&
+    __internals.$profileLights.get().default?.waiting === 'sess-default-9' &&
+    __internals.$profileDots.get().default?.state === 'needs-input',
+  JSON.stringify({
+    calls: h.rest.calls.filter(path => String(path).includes('default')),
+    light: __internals.$profileLights.get().default
+  })
+)
+check(
+  '…while a profile that already names one costs no request at all',
+  !h.rest.calls.some(path => String(path).includes('profile=zulu') && String(path).includes('limit=1')),
+  JSON.stringify(h.rest.calls.filter(path => String(path).includes('zulu')))
+)
+
+h.rest.conversations = undefined
+h.responses['profiles.list'] = () => ROSTER
+h.responses['session.active_list'] = () => ({
+  sessions: [{ session_id: 'rt-1', session_key: 'sess-zulu-1', status: 'waiting' }]
+})
+
+await rosterQuery.queryFn()
+
+// Answering it: nothing live, so the light goes neutral — and the witness stays,
+// which is the id core's own dot is asked about.
+h.responses['session.active_list'] = () => ({ sessions: [] })
+
+await rosterQuery.queryFn()
+
 markup = render()
 
 check(
-  'a lone session behind the dot shows no badge — "1" only repeats the dot',
-  !rowSlice('zulu').includes('data-profile-dot-count'),
-  rowSlice('zulu').slice(0, 400)
+  'answering the waiting session puts the profile back to neutral, still naming its session',
+  __internals.$profileDots.get().zulu?.state === 'idle' &&
+    __internals.$profileLights.get().zulu?.newest === 'sess-zulu-1',
+  JSON.stringify(__internals.$profileLights.get().zulu)
 )
-
-// The restart case: no live runtime left, so the only surviving signal is the
-// persisted `unread` flag on the profile's own rows.
-__internals.dotListCache.clear()
-h.responses['session.active_list'] = () => ({ sessions: [] })
-h.sessions.byProfile = { default: { sessions: [] }, zulu: { sessions: [{ id: 'sess-zulu-9', unread: true }] } }
-
-await rosterQuery.queryFn()
-markup = render()
-
-h.sessions.byProfile = savedByProfile
-delete h.responses['session.active_list']
-__internals.$profileDots.set({})
-
-markup = render()
 
 
 // ── 6c. blue is a SESSION colour, never a profile one (P8b follow-up) ──────
@@ -703,10 +735,14 @@ check(
   __internals.dotStateFor('working', false)
 )
 
-// The render half needs the poll, so it drives the same wiring §6b does.
-const snooze = async (rows, liveRows) => {
-  __internals.dotListCache.clear()
-  h.sessions.byProfile = { default: { sessions: [] }, zulu: { sessions: rows } }
+// The render half needs the poll, so each scenario re-points the profile's newest
+// session and the live map, then asks the poll the way the tick does.
+const snooze = async (sessionId, liveRows) => {
+  h.responses['profiles.list'] = () => ({
+    profiles: ROSTER.profiles.map(profile =>
+      profile.name === 'zulu' ? { ...profile, last_session: { ...profile.last_session, id: sessionId } } : profile
+    )
+  })
   h.responses['session.active_list'] = () => ({ sessions: liveRows })
 
   await rosterQuery.queryFn()
@@ -716,37 +752,55 @@ const snooze = async (rows, liveRows) => {
 
 // A running session paints NOTHING on the profile — no blue, no count — and in
 // particular the row must not fall back to core's per-session dot, which would
-// put the blue straight back on it.
-markup = await snooze([{ id: 'sess-zulu-9' }, { id: 'sess-zulu-8' }], [
-  { session_id: 'rt-8', session_key: 'sess-zulu-8', status: 'working' }
-])
+// put the blue straight back on it: the pane names the session and core paints the
+// state, so a running one is painted as running by the pane's own breathing rule.
+markup = await snooze('sess-zulu-9', [{ session_id: 'rt-8', session_key: 'sess-zulu-9', status: 'working' }])
 
 check(
   '…and it adds nothing to the count',
-  __internals.$profileDots.get().zulu?.count === 0 &&
-    !rowSlice('zulu').includes('data-profile-dot-count'),
+  __internals.$profileDots.get().zulu?.count === 0 && !rowSlice('zulu').includes('data-profile-dot-count'),
+  JSON.stringify(__internals.$profileDots.get().zulu)
+)
+check(
+  '…a running newest session breathes instead of being handed to core',
+  __internals.$profileDots.get().zulu?.state === 'idle' &&
+    __internals.$profileDots.get().zulu?.pulse === true &&
+    __internals.aggregatePaint(['zulu'], __internals.$profileLights.get())?.mode === 'own',
   JSON.stringify(__internals.$profileDots.get().zulu)
 )
 
-// One waiting + one running: amber, and NO badge — the running session is not a
-// second thing awaiting him.
-markup = await snooze([{ id: 'sess-zulu-9' }, { id: 'sess-zulu-8' }], [
-  { session_id: 'rt-9', session_key: 'sess-zulu-9', status: 'waiting' },
-  { session_id: 'rt-8', session_key: 'sess-zulu-8', status: 'working' }
-])
+// One waiting: amber, and NO badge — one waiting session is answered by the colour.
+markup = await snooze('sess-zulu-9', [{ session_id: 'rt-9', session_key: 'sess-zulu-9', status: 'waiting' }])
 
-// His exact green sequence.
-markup = await snooze([{ id: 'sess-zulu-9', unread: true }, { id: 'sess-zulu-8', unread: true }], [])
+check(
+  '…a waiting newest session is amber, and the badge stays off for one',
+  __internals.$profileDots.get().zulu?.state === 'needs-input' &&
+    __internals.$profileDots.get().zulu?.count === 1 &&
+    __internals.aggregatePaint(['zulu'], __internals.$profileLights.get())?.state === 'needs-input',
+  JSON.stringify(__internals.$profileDots.get().zulu)
+)
 
-markup = await snooze([{ id: 'sess-zulu-9', unread: true }], [])
+// His green sequence, on the half the pane CAN read: a store that reports unread
+// sessions gives emerald and a number, and answering one drops the number.
+__internals.$profileLights.set({
+  zulu: { newest: 'sess-zulu-9', newestAt: 900, newestLive: '', unread: 1, waiting: '' }
+})
+__internals.$profileDots.set(__internals.rollupsFromLights(__internals.$profileLights.get()))
 
-markup = await snooze([{ id: 'sess-zulu-9' }, { id: 'sess-zulu-8' }], [])
+markup = render()
+
+check(
+  'an unread session paints emerald through the aggregate',
+  __internals.$profileDots.get().zulu?.state === 'unread' && __internals.$profileDots.get().zulu?.count === 1,
+  JSON.stringify(__internals.$profileDots.get().zulu)
+)
 
 // Hand the fixtures back the way §7 expects to find them.
+h.responses['profiles.list'] = () => ROSTER
 h.sessions.byProfile = savedByProfile
 delete h.responses['session.active_list']
-__internals.dotListCache.clear()
 __internals.$profileDots.set({})
+__internals.$profileLights.set({})
 
 markup = render()
 
@@ -9355,26 +9409,65 @@ h.rest.byProfile = {}
     drawnIds(flatMarkup).join(',')
   )
 
-  // The light under a disc is the roster's OWN aggregate (`$profileDots`), so a
-  // profile that is merely producing must stay dark and a waiting one must be
-  // amber wherever it is drawn.
+  // The light under a disc is decided by the roster's poll (`$profileLights` +
+  // `aggregatePaint`), so a profile that is merely producing must stay dark and a
+  // waiting one must be amber wherever it is drawn. The COLOUR of the idle half is
+  // core's (a session it paints), so both atoms are seeded here.
   __internals.$profileDots.set({
     default: { counts: { 'needs-input': 0, unread: 0, working: 2 }, count: 0, state: 'idle' },
     zulu: { counts: { 'needs-input': 2, unread: 0, working: 0 }, count: 2, state: 'needs-input' }
   })
+  __internals.$profileLights.set({
+    default: { newest: 'd-1', newestAt: 200, newestLive: 'working', waiting: '' },
+    zulu: { newest: 'z-1', newestAt: 100, newestLive: '', waiting: 'z-0' }
+  })
   const litMarkup = render()
 
   check(
-    'a disc lights with the same aggregate the roster row paints',
-    railDisc(litMarkup, 'zulu').includes('bg-amber-500') &&
-      railDisc(litMarkup, 'default').includes('bg-(--ui-text-quaternary)'),
+    'a waiting session lights its disc amber, wherever the profile is drawn',
+    railDisc(litMarkup, 'zulu').includes('bg-amber-500'),
     'the rail disagrees with the profile row'
   )
   check(
-    '…a merely RUNNING profile stays dark, and "All" takes the worst light',
+    '…a merely RUNNING profile stays dark and BREATHES, and "All" takes the worst light',
     !railDisc(litMarkup, 'default').includes('bg-amber-500') &&
+      railDisc(litMarkup, 'default').includes('animate-pulse') &&
       railDisc(litMarkup, 'all').includes('bg-amber-500'),
     railDisc(litMarkup, 'all').slice(0, 200)
+  )
+  // The idle half is not the pane's to colour: it names the newest session and lets
+  // core paint it, because half of "unread" lives in the renderer's own finish
+  // markers (2026-12-03: three green session rows beside a dark profile).
+  __internals.$profileLights.set({
+    default: { newest: 'd-9', newestAt: 200, newestLive: '', waiting: '' },
+    zulu: { newest: 'z-1', newestAt: 100, newestLive: '', waiting: '' }
+  })
+  const coreMarkup = render()
+
+  check(
+    '…an idle profile hands the cell to core, naming the session it should read',
+    railDisc(coreMarkup, 'default').includes('data-witness="d-9"') &&
+      railDisc(coreMarkup, 'default').includes('data-rail-dot="session"') &&
+      !railDisc(coreMarkup, 'default').includes('bg-(--ui-text-quaternary)'),
+    railDisc(coreMarkup, 'default').slice(0, 240)
+  )
+  check(
+    '…and a profile the poll has not reached still draws the neutral dot itself',
+    (() => {
+      __internals.$profileLights.set({})
+
+      const bare = render()
+
+      __internals.$profileLights.set({
+        default: { newest: 'd-1', newestAt: 200, newestLive: 'working', waiting: '' },
+        zulu: { newest: 'z-1', newestAt: 100, newestLive: '', waiting: 'z-0' }
+      })
+
+      const disc = railDisc(bare, 'default')
+
+      return disc.includes('bg-(--ui-text-quaternary)') && disc.includes('data-witness=""')
+    })(),
+    'a missing light let core paint someone else\'s session on the row'
   )
   check(
     '…and the tooltip says how much is waiting, on the disc and on All',
@@ -10653,10 +10746,12 @@ check(
   (() => {
     const src = readFileSync(new URL('./plugin.js', import.meta.url), 'utf8')
 
-    // both cells: the rail disc AND the roster row's lead dot
-    // THREE cells carry it now: the profile disc, the roster row's lead dot and
-    // the folder head (Pedro, 2026-12-03: "add a status dot to the folders").
-    return (src.match(/rollup\??\.pulse && rollup\.state === 'idle' && 'animate-pulse'/g) || []).length === 3 &&
+    // SUPERSEDED IN PLACE (2.12.28): the three cells (profile disc, roster row,
+    // folder head) used to each compose the pulse class, which is exactly how they
+    // could drift apart. They share ONE painter now, so the proof is that the class
+    // exists once and is gated on the paint the poll decided.
+    return (src.match(/'animate-pulse'/g) || []).length === 1 &&
+      /\(paint\?\.pulse \?\? rollup\?\.pulse\) && state === 'idle' && 'animate-pulse'/.test(src) &&
       /pulse: counts\.working > 0/.test(src)
   })()
 )
@@ -10791,6 +10886,68 @@ check(
       __internals.folderRollup([], {}).state === 'idle'
     )
   })()
+)
+
+// WHICH session an aggregate's light names (2.12.28). The colour of the idle half is
+// core's, so what the pane decides is priority and the witness id — the same rule for
+// a profile and for a folder, which is the bug: a folder that "never lit regardless of
+// profile" (Pedro, 2026-12-03).
+check(
+  'a waiting session outranks a newer one, and the pane paints that amber itself',
+  (() => {
+    const paint = __internals.aggregatePaint(['a'], {
+      a: { newest: 'new', newestAt: 900, newestLive: '', waiting: 'old' }
+    })
+
+    return paint.mode === 'own' && paint.state === 'needs-input' && paint.witness === ''
+  })(),
+  'a waiting session did not win the light'
+)
+check(
+  '…a merely running newest session breathes instead of taking a colour',
+  (() => {
+    const paint = __internals.aggregatePaint(['a'], {
+      a: { newest: 'new', newestAt: 900, newestLive: 'working', waiting: '' }
+    })
+
+    return paint.mode === 'own' && paint.state === 'idle' && paint.pulse === true && paint.witness === ''
+  })(),
+  'a running profile was handed a colour'
+)
+check(
+  '…and an idle profile names its newest session for core to paint',
+  (() => {
+    const paint = __internals.aggregatePaint(['a'], {
+      a: { newest: 'new', newestAt: 900, newestLive: '', waiting: '' }
+    })
+
+    return paint.mode === 'core' && paint.witness === 'new'
+  })(),
+  'an idle profile did not name a witness'
+)
+check(
+  'a folder takes the most urgent session of ANY profile inside it',
+  (() => {
+    const lights = {
+      a: { newest: 'a-9', newestAt: 900, newestLive: '', waiting: '' },
+      b: { newest: 'b-1', newestAt: 100, newestLive: '', waiting: '' },
+      c: { newest: 'c-2', newestAt: 200, newestLive: 'streaming', waiting: '' }
+    }
+    const waiting = __internals.aggregatePaint(['a', 'b', 'c'], {
+      ...lights,
+      b: { ...lights.b, waiting: 'b-old' }
+    })
+    const quiet = __internals.aggregatePaint(['a', 'b', 'c'], lights)
+
+    return (
+      waiting.state === 'needs-input' && waiting.mode === 'own' && quiet.mode === 'core' && quiet.witness === 'a-9'
+    )
+  })(),
+  'the folder did not aggregate across its members'
+)
+check(
+  'an empty profile or folder has no light at all, rather than a guessed one',
+  __internals.aggregatePaint([], {}) === null && __internals.aggregatePaint(['a'], {}) === null
 )
 
 check(

@@ -41,26 +41,30 @@
  *    holds it, and the badge counts the non-idle sessions behind it.
  *
  * The aggregate cannot ride core's own rollup (`profileDotSummaryFor` is a
- * private core export, not in the SDK), so the pane derives it from the two
- * sources a plugin CAN read:
- *   live    `session.active_list` → `{stored id: status}`. `waiting` is the
- *           gateway's pending server→client request — core's amber, exactly.
- *           This covers the sessions live in THIS gateway process.
- *   unread  each profile's OWN rows (`host.listPersistedSessions` — a direct
- *           `state.db` read, no backend dial), whose `unread` flag is
- *           `SessionDB.session_unread`: the one state that survives a restart,
- *           and the only one readable for a profile with no live runtime. NOT
- *           `session.list`: that RPC's row projection drops `unread`. The read
- *           is cached per profile (`dotListCache`): re-read on a moved roster
- *           stamp, otherwise at most once per `DOT_LIST_TTL_MS`, and capped at
- *           the endpoint's own 500-row page.
- * A profile with nothing readable falls back to core's `SessionStatusDot` for
- * its latest session — what this row drew before — so a store that cannot be
- * read degrades to the old dot instead of blanking the row. The pane also feeds
- * REMOTE profiles itself: when a poll sees a profile's `last_active` advance
- * past its watermark it writes `markSessionUnreadFinished(id, profile)` — the
- * SDK's unread store, which exists for exactly this ("a roster poll's activity
- * watermark, say").
+ * private core export, not in the SDK), and it cannot READ what core paints
+ * either: half of "unread" is the renderer's own finish markers, which live in
+ * per-window storage, and the store's `last_read_at` watermark is written only
+ * when a session is OPENED — a live window's stores said ZERO unread while three
+ * session rows beside them were emerald (Pedro, 2026-12-03).
+ *
+ * So the aggregate does not re-derive a colour. Two things it can read decide:
+ *   waiting  `session.active_list` → `{stored id: status}`. `waiting` is the
+ *            gateway's pending server→client request — core's amber, exactly —
+ *            and it is the one "act now" state, so the pane paints it itself.
+ *            A merely RUNNING session never colours a profile: it breathes.
+ *   newest   `profiles.list` already carries each profile's latest stored session
+ *            and its recency. The pane hands that id to core's own
+ *            `SessionStatusDot`, so the profile paints whatever its own row
+ *            paints — emerald included, marker or watermark, without either side
+ *            knowing the other's rule. A false positive is impossible; the one
+ *            miss is an unread session that is not the newest while the newest is
+ *            read.
+ *
+ * The count is what AWAITS him (waiting + unread where a store answered), never
+ * every live session. The pane also feeds REMOTE profiles itself: when a poll sees
+ * a profile's `last_active` advance past its watermark it writes
+ * `markSessionUnreadFinished(id, profile)` — the SDK's unread store, which exists
+ * for exactly this ("a roster poll's activity watermark, say").
  *
  * Every class below must already exist in the app's compiled stylesheet — a
  * plugin loads at RUNTIME, so a utility the app never used is simply absent
@@ -530,6 +534,10 @@ const ARCHIVE_OPEN_KEY = 'personae-archive-open-v1'
  *  listing comes back empty while its store plainly holds conversations. */
 const DEBUG_PROFILE_PROBE = false
 
+/** TEMPORARY: one line per CHANGE in what the rail's dots are made of, so the app
+ *  log can answer "why is this folder's light not lit" without guessing. */
+const DEBUG_RAIL_DOTS = true
+
 /** Why the pane's own backend refused a profile, by profile name. A plugin route
  *  is scoped per profile: Hermes refuses `/api/plugins/<id>/…` for a profile that
  *  has not enabled the plugin, and the refusal is a bare 404 "Plugin not found"
@@ -552,7 +560,7 @@ const AVATAR_ROW_SIZE = 17
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.12.26'
+const BUILD = '2.12.31'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 14
@@ -1032,7 +1040,7 @@ function rollupOf(rollups) {
   return { state, count: counts['needs-input'] + counts.unread, counts, pulse: counts.working > 0 }
 }
 
-function railAllDot(dots) {
+function railAllDot(dots, lights) {
   return rollupOf(Object.values(dots || {}))
 }
 
@@ -1040,6 +1048,118 @@ function railAllDot(dots) {
  *  2026-12-03: "add a status dot to the folders as well, reflecting the most
  *  urgent dot"). The rule is the All disc's own, so the two can never disagree —
  *  amber outranks emerald, and a merely running profile only pulses. */
+let railDotProbeLast = ''
+let dotSweepRefusal = ''
+
+/** WHAT an aggregate's light should be — decided, not derived from a colour map.
+ *
+ *  Three rules, in priority order (Pedro, 2026-10-11 and 2026-12-03):
+ *
+ *  1. A session WAITING on the user wins outright, and the pane paints that amber
+ *     itself: `session.active_list` says so directly, so there is nothing to guess.
+ *  2. A merely RUNNING session must never put a colour on a profile — it BREATHES
+ *     instead (the 2026-10-11 directive). The pane paints that too, because core's
+ *     own dot would paint the running session's accent.
+ *  3. Otherwise the newest session decides, and CORE paints it: an unread one
+ *     (a turn that finished while he was elsewhere) is emerald in the sidebar via
+ *     markers no plugin can read — `last_read_at` is only written when a session is
+ *     OPENED, so a store read sees zero unread while the row beside it is green.
+ *
+ *  `null` when the aggregate has no session at all: the caller paints neutral.
+ */
+function aggregatePaint(names, lights) {
+  let waiting = ''
+  let newest = ''
+  let newestAt = -1
+  let newestLive = ''
+
+  for (const name of names || []) {
+    const light = lights?.[name]
+
+    if (!light) {
+      continue
+    }
+
+    if (!waiting && light.waiting) {
+      waiting = String(light.waiting)
+    }
+
+    if (light.newest && Number(light.newestAt || 0) > newestAt) {
+      newest = String(light.newest)
+      newestAt = Number(light.newestAt || 0)
+      newestLive = String(light.newestLive || '')
+    }
+  }
+
+  if (waiting) {
+    return { mode: 'own', pulse: false, state: 'needs-input', witness: '' }
+  }
+
+  if (newest && LIVE_WORKING.has(newestLive)) {
+    return { mode: 'own', pulse: true, state: 'idle', witness: '' }
+  }
+
+  if (newest) {
+    return { mode: 'core', pulse: false, state: 'idle', witness: newest }
+  }
+
+  return null
+}
+
+/** One aggregate light — a disc in the rail, a profile row, a folder's face.
+ *
+ *  THE COLOUR IS CORE'S. A plugin cannot read the states `SessionStatusDot`
+ *  paints: half of unread is the renderer's own finish markers, which live in
+ *  per-window storage and reach no door a plugin can call, and the store's
+ *  `last_read_at` watermark is only written when the user OPENS a session — so a
+ *  turn that finishes while the app is open is emerald in the sidebar and
+ *  invisible to every backend read. That is why an aggregate built on its own
+ *  data showed nothing while three session rows were green beside it (Pedro,
+ *  2026-12-03).
+ *
+ *  So the aggregate does not re-derive a colour. It names the session that most
+ *  deserves the light (`aggregatePaint`) and hands that id to core's own
+ *  `SessionStatusDot`. The aggregate then paints whatever that session's own row
+ *  paints, by construction. The remaining error is one-sided — a session that is
+ *  unread but is NOT the newest can be missed while the newest is read; showing a
+ *  colour nothing pends on is impossible.
+ */
+function rollupLightNode({ bare = false, className, key, label, paint, rollup, slot = 'rail', title }) {
+  const wrapper = bare
+    ? cn('flex items-center justify-center', className)
+    : cn('flex items-center justify-center size-2 rounded-full ring-2 ring-(--ui-bg-primary)', className)
+  const witness = paint?.mode === 'core' ? String(paint.witness || '') : ''
+  const state = paint?.state || (rollup?.state || 'idle')
+  const marks =
+    slot === 'row'
+      ? { 'data-profile-dot': witness ? 'session' : state }
+      : { 'data-rail-dot': witness ? 'session' : state }
+
+  if (witness) {
+    return jsx('span', {
+      key,
+      'aria-label': label || undefined,
+      'data-witness': witness,
+      ...marks,
+      className: wrapper,
+      children: jsx(SessionStatusDot, { storedSessionId: witness }),
+      role: 'status',
+      title: title || undefined
+    })
+  }
+
+  // Painted here, never handed back to core: an idle aggregate must not let core
+  // paint the profile's latest session (that is how blue came back on a profile
+  // after it had been removed).
+  return jsx('span', {
+    key,
+    'aria-hidden': 'true',
+    'data-witness': '',
+    ...marks,
+    className: cn(wrapper, ROLLUP_DOT[state], (paint?.pulse ?? rollup?.pulse) && state === 'idle' && 'animate-pulse')
+  })
+}
+
 function folderRollup(rows, dots) {
   return rollupOf((rows || []).map(row => dots?.[row.name]))
 }
@@ -3976,12 +4096,14 @@ const ROLLUP_LIST_LIMIT = 500
  *  also change with NO activity to see (opening a session clears it, and without
  *  the TTL the emerald would sit there until that profile's next turn). Exported
  *  for the harness, which drives several polls in a row. */
-const DOT_LIST_TTL_MS = 30000
-const dotListCache = new Map()
 
 /** `{profile: {state, count, counts}}` — the roster's aggregate dots, written by
  *  fetchRoster's poll and read by every ProfileRow. Empty until the first poll
  *  lands, which is what makes the fallback dot the initial state. */
+/** `{profile: {waiting, newest, newestAt}}` — WHICH session an aggregate's light
+ *  should be pointed at. It carries no colour: core paints it (see `rollupLightNode`). */
+const $profileLights = atom({})
+
 const $profileDots = atom({})
 /** Per-SESSION state, from the same sweep that feeds the profile dots:
  *  `{sessionId: 'needs-input' | 'working' | 'unread' | 'idle'}`.
@@ -4082,81 +4204,32 @@ function stateForRow(session, states) {
   return undefined
 }
 
-/** The whole roster's dots: `{profile: {state, count, counts}}`.
- *  `lists` = profile → its own session rows; `live` = stored id → live status.
+/** The roster's aggregate dots, one per profile the roster knows.
  *
- *  Two rules, both the user's (2026-10-11):
+ *  Each light says what the pane could read about that profile: the newest stored
+ *  session, its live status, and — when a store has answered — how many sessions it
+ *  considers unread. The rule has not changed since this read a page per profile: a
+ *  WAITING session outranks everything, unread comes next, and a merely RUNNING
+ *  session lights nothing but the pulse (Pedro, 2026-10-11: "drop blue (from
+ *  profile, keep in session statusdot)").
  *
- *  1. The profile's dot is the LOUDEST state among its sessions, not the state
- *     of its latest one, so it stays lit while ANY session still holds it and
- *     answering the newest one can no longer silence the row. Loud, here, means
- *     `needs-input` (amber) then `unread` (emerald): a session that is merely
- *     RUNNING paints nothing on the profile. Blue belongs to the per-session
- *     dot, and a row that lights blue for its own running agent could never
- *     read as quiet.
- *  2. `count` — the badge — is how many sessions are AWAITING him: `needs-input`
- *     + `unread`. `working` is excluded on purpose, and that is the reported
- *     bug: answering a blocked session RESUMES its turn, so it goes `waiting` →
- *     `working`, and a count that included `working` could not drop at the very
- *     moment he had just answered it (his "after one got solved, the number '2'
- *     didn't disappear"). `counts` keeps the full per-state split, so the
- *     tooltip can still say a session is running behind the row.
- *
- *  A stored id that appears in MORE THAN ONE profile's list is dropped
- *  everywhere: ids are timestamp+random, so two profiles sharing one means a
- *  copied store, and a shared id cannot say which row it lit. Skipping it paints
- *  no dot rather than a wrong one. Pure; pinned by the harness. */
-function rosterRollups(lists, live, seen) {
-  const owners = new Map()
-
-  for (const sessions of Object.values(lists || {})) {
-    for (const session of sessions || []) {
-      const id = String(session?.id || '')
-
-      if (id) {
-        owners.set(id, (owners.get(id) || 0) + 1)
-      }
-    }
-  }
-
+ *  The count is what AWAITS him — waiting + unread — never every live session, so
+ *  answering one blocked session drops the number at once. The full split stays for
+ *  the tooltip.
+ */
+function rollupsFromLights(lights) {
   const rollups = {}
 
-  for (const [profile, sessions] of Object.entries(lists || {})) {
-    const counts = { 'needs-input': 0, unread: 0, working: 0 }
+  for (const [name, light] of Object.entries(lights || {})) {
+    const waiting = light?.waiting ? 1 : 0
+    const unread = Number(light?.unread || 0)
+    const working = LIVE_WORKING.has(String(light?.newestLive || '')) ? 1 : 0
 
-    for (const session of sessions || []) {
-      const id = String(session?.id || '')
-
-      if (!id || owners.get(id) !== 1) {
-        continue
-      }
-
-      // The stored `unread` flag is the truth when the backend sends one — but
-      // the rows this sweep reads (`/api/profiles/sessions`) carry NO unread
-      // field at all, which is why the emerald half never lit (Pedro,
-      // 2026-12-03: "the status dots on the profiles don't seem to be working
-      // properly"). The pane already knows what he has read — `noteSeen` writes a
-      // watermark when a session is opened — so activity AFTER that watermark is
-      // unread, and it clears the moment he opens the chat again.
-      const seenAt = Number(seen?.[id]) || 0
-      const unread = session?.unread === true || (seenAt > 0 && sessionActivityMs(session) > seenAt)
-      const state = dotStateFor(live?.[id], unread)
-
-      if (state !== 'idle') {
-        counts[state] += 1
-      }
-    }
-
-    const state = counts['needs-input'] ? 'needs-input' : counts.unread ? 'unread' : 'idle'
-
-    // A pulse is how a merely-running session shows itself WITHOUT a colour: the
-    // profile dot stays neutral (no blue, per the 2026-10-11 directive) but it
-    // breathes while a turn is in flight (Pedro, 2026-12-01: "do it with the pulse").
-    rollups[profile] = {
-      count: counts['needs-input'] + counts.unread,
-      counts,
-      pulse: counts.working > 0,
-      state
+    rollups[name] = {
+      count: waiting + unread,
+      counts: { 'needs-input': waiting, unread, working },
+      pulse: working > 0,
+      state: waiting ? 'needs-input' : unread ? 'unread' : 'idle'
     }
   }
 
@@ -4173,90 +4246,101 @@ async function fetchRoster() {
   // The section writer reads each profile's CURRENT Bots document from here.
   rowsByName = Object.fromEntries(mapped.map(row => [row.name, row]))
 
-  // P8b: the aggregate dots' two readable sources. What is LIVE in this gateway
-  // process, and every profile's own rows. The rows come from
-  // `host.listPersistedSessions`, NOT `session.list`: the RPC's row projection
-  // (`_session_row_summary`) drops the `unread` flag, and that flag is the whole
-  // point (it is the persisted half of the dot, `SessionDB.session_unread`). The
-  // host door opens each profile's `state.db` directly — no backend dial, no
-  // profile switch — which is how it can answer for a profile with no runtime.
-  // The per-profile read is CACHED (see dotListCache): a 5s tick must not
-  // re-read twenty stores that have not moved.
+  // THE DOTS' ONE READ — and it is the roster itself.
+  //
+  // Everything here used to come from a `session.list` per profile, and that door
+  // answers an EMPTY page for most profiles (a live window logged 31 profiles, 31
+  // idle dots, not one row: Pedro, 2026-12-03, "I see no change in the status
+  // dots"). `profiles.list` — already fetched, already on screen — carries what an
+  // aggregate actually needs: each profile's newest stored session and its recency.
+  //
+  // The COLOUR is not decided here at all. `aggregatePaint` hands the newest id to
+  // core's own `SessionStatusDot`, which paints exactly what the row beside it
+  // paints; the watermark (`last_read_at`) is zero on every store this pane has
+  // seen, so a colour derived from the store would be a guess. What the pane does
+  // know better than the store is WHO IS WAITING — `session.active_list` — and that
+  // it paints itself, amber.
   try {
-    const [live, lists] = await Promise.all([
-      liveSessionRows(),
-      Promise.all(
-        mapped.map(async row => {
-          const stamp = `${row.sessionId || ''}|${row.lastActiveS || ''}`
-          const cached = dotListCache.get(row.name)
+    const live = await liveSessionRows()
+    const liveMap = liveStatusMap(live)
+    const lights = {}
+    const lastActive = {}
 
-          if (cached && cached.stamp === stamp && Date.now() - cached.at < DOT_LIST_TTL_MS) {
-            return [row.name, cached.rows]
-          }
+    for (const row of mapped) {
+      const newest = String(row.sessionId || '')
+      const status = String(liveMap[newest] || '')
 
+      lights[row.name] = {
+        newest,
+        newestAt: Number(row.lastActiveS || 0),
+        newestLive: status,
+        // Only the newest session can be attributed to a profile without a store
+        // read per profile, and that is the one a dot is about.
+        waiting: status === 'waiting' ? newest : ''
+      }
+    }
+
+    // NO PROFILE WITHOUT A LIGHT (Pedro, 2026-12-03: "applied to all profiles,
+    // with no exception"). A profile the roster could not name a session for — a
+    // store whose newest rows are all machine runs, or one the roster's attach
+    // could not open — got no witness at all, so its dot could only ever be the
+    // neutral one while its sessions came and went. Ask the backend that profile's
+    // newest conversation, once, and cache the answer: this is the same door the
+    // list reads, and it is the only one that answers for these profiles.
+    const orphans = mapped.filter(row => !row.sessionId).map(row => row.name)
+
+    if (orphans.length) {
+      const heads = await Promise.all(
+        orphans.map(async name => {
           try {
-            // `session.list` for the sweep, NOT `listPersistedSessions` (Pedro,
-            // 2026-12-03: "the status dots on the profiles don't seem to be working
-            // properly"). That host door asks `/api/profiles/sessions?order=created`,
-            // so it answers with the 500 most recently CREATED rows: a long-running
-            // conversation created months ago — exactly the one that finishes while
-            // he is away — is not in the page at all. `session.list` orders by last
-            // activity, which is what a dot is about.
-            const page = await host.request('session.list', {
-              include_hidden: true,
-              limit: ROLLUP_LIST_LIMIT,
-              profile: row.name
-            })
-            const rows = Array.isArray(page?.sessions) ? page.sessions : []
+            const rows = await listConversations(name, 1)
 
-            dotListCache.set(row.name, { at: Date.now(), rows, stamp })
-
-            return [row.name, rows]
+            return [name, Array.isArray(rows) && rows[0] ? rows[0] : null]
           } catch {
-            // An unreadable or absent store contributes the rows it last
-            // contributed (usually none) — the same rule the search sweep
-            // follows, and never a dot that blinks off because one read failed.
-            return [row.name, cached?.rows || []]
+            return [name, null]
           }
         })
       )
-    ])
 
-    const liveMap = liveStatusMap(live)
+      for (const [name, head] of heads) {
+        const id = String(head?.id || '')
 
-
-    $profileDots.set(rosterRollups(Object.fromEntries(lists), liveMap, seenSessions))
-
-    // …and the same read, per session (see $sessionStates): a session's own
-    // state is what the list's dividers are made of. Only ids the sweep actually
-    // saw are published — a missing id reads 'idle', which is the neutral bucket.
-    const sessionStates = {}
-    const lastActive = {}
-
-    for (const profileRows of Object.values(Object.fromEntries(lists))) {
-      for (const session of profileRows || []) {
-        const id = String(session?.id || '')
-
-        if (id) {
-          // Filed under EVERY id the row answers to, so a rendered row finds it
-          // whichever id it happens to look up with (see stateForRow).
-          const state = dotStateFor(liveStatusForRow(session, liveMap), session?.unread === true)
-          const at = sessionActivityMs(session)
-
-          for (const key of rowIdentities(session)) {
-            const alias = String(key || '')
-
-            if (!alias) {
-              continue
-            }
-
-            sessionStates[alias] = state
-
-            if (at > 0) {
-              lastActive[alias] = at
-            }
-          }
+        if (!id || !lights[name]) {
+          continue
         }
+
+        const status = String(liveMap[id] || '')
+
+        lights[name] = {
+          ...lights[name],
+          newest: id,
+          newestAt: Number(head?.last_active || 0) || lights[name].newestAt,
+          newestLive: status,
+          waiting: status === 'waiting' ? id : lights[name].waiting
+        }
+
+        if (Number(head?.last_active || 0) > 0) {
+          lastActive[id] = Number(head.last_active)
+        }
+      }
+    }
+
+    $profileLights.set(lights)
+    $profileDots.set(rollupsFromLights(lights))
+
+    // A session's own state, for the list's dividers: live says what it can, and a
+    // missing id reads idle, the neutral bucket.
+    const sessionStates = {}
+
+    for (const [id, status] of Object.entries(liveMap)) {
+      sessionStates[id] = dotStateFor(status, false)
+    }
+
+    for (const row of mapped) {
+      const newest = String(row.sessionId || '')
+
+      if (newest && Number(row.lastActiveS || 0) > 0) {
+        lastActive[newest] = Number(row.lastActiveS) * 1000
       }
     }
 
@@ -4264,13 +4348,17 @@ async function fetchRoster() {
     $sessionStates.set(sessionStates)
     $lastActive.set(lastActive)
 
-    const liveRows = Object.values(liveMap)
     $liveInfo.set({
-      total: liveRows.length,
-      working: liveRows.filter(status => LIVE_WORKING.has(String(status || ''))).length
+      total: Object.keys(liveMap).length,
+      working: Object.values(liveMap).filter(status => LIVE_WORKING.has(String(status || ''))).length
     })
-  } catch {
-    // Belt-and-braces: nothing here may take the roster down with it.
+  } catch (error) {
+    // Nothing here may take the roster down with it — and a silent catch is how a
+    // dot sweep can read "everything is idle" for a week. Say it once per shape.
+    if (String(error?.message || error) !== dotSweepRefusal) {
+      dotSweepRefusal = String(error?.message || error)
+      console.error('[personae] dot sweep threw ' + JSON.stringify({ message: dotSweepRefusal }))
+    }
   }
 
   return mapped
@@ -9350,6 +9438,7 @@ function pourOutMembers(container, sectionIds) {
 function ProfileRail({
   blocks,
   dots,
+  lights,
   onEditProfile,
   onEditGroup,
   onFileInto,
@@ -9484,7 +9573,7 @@ function ProfileRail({
     window.addEventListener('pointercancel', up)
   }
 
-  const disc = (key, node, rollup, title, row) => {
+  const disc = (key, node, rollup, title, row, witness) => {
     const menu = row
       ? jsx(ContextMenuContent, {
           children: railMenuEntries({ onEditProfile, onMove, onNewGroup, onNewest, onNewSession, row }).map(entry =>
@@ -9559,19 +9648,13 @@ function ProfileRail({
                   },
                   'face'
                 ),
-                jsx(
-                  'span',
-                  {
-                    'aria-hidden': 'true',
-                    'data-rail-dot': (rollup ? rollup.state : 'idle'),
-                    className: cn(
-                      'absolute -top-0.5 -right-0.5 size-2 rounded-full ring-2 ring-(--ui-bg-primary)',
-                      ROLLUP_DOT[rollup ? rollup.state : 'idle'],
-                      rollup?.pulse && rollup.state === 'idle' && 'animate-pulse'
-                    )
-                  },
-                  'light'
-                )
+                rollupLightNode({
+                  className: 'absolute -top-0.5 -right-0.5',
+                  key: 'light',
+                  paint: witness,
+                  rollup,
+                  title: railTitle(row?.label || row?.name || '', rollup, t)
+                })
               ]
             },
             'face-wrap'
@@ -9640,7 +9723,9 @@ function ProfileRail({
             'all-face'
           ),
           railAllDot(dots),
-          railTitle(t('allProfiles'), railAllDot(dots), t)
+          railTitle(t('allProfiles'), railAllDot(dots), t),
+          null,
+          aggregatePaint(Object.keys(dots || {}), lights)
         ),
         ...(blocks || []).flatMap(block => {
           if (block.kind === 'profile') {
@@ -9679,7 +9764,8 @@ function ProfileRail({
                       jsx(Avatar, { row, size: RAIL_FACE }, 'avatar'),
                       rollup,
                       railTitle(row.label || row.name, rollup, t),
-                      row
+                      row,
+                      aggregatePaint([row.name], lights)
                     )
                   ]
                 },
@@ -9789,19 +9875,17 @@ function ProfileRail({
                           'face'
                         ),
                         // The folder's own light: the most urgent one inside it.
-                        jsx(
-                          'span',
-                          {
-                            'aria-hidden': 'true',
-                            'data-rail-dot': rollup.state,
-                            className: cn(
-                              'absolute -top-0.5 -right-0.5 size-2 rounded-full ring-2 ring-(--ui-bg-primary)',
-                              ROLLUP_DOT[rollup.state],
-                              rollup.pulse && rollup.state === 'idle' && 'animate-pulse'
-                            )
-                          },
-                          'light'
-                        )
+                        rollupLightNode({
+                          className: 'absolute -top-0.5 -right-0.5',
+                          key: 'light',
+                          label: railTitle(block.name, rollup, t),
+                          paint: aggregatePaint(
+                            block.rows.map(member => member.name),
+                            lights
+                          ),
+                          rollup,
+                          title: railTitle(block.name, rollup, t)
+                        })
                       ]
                     },
                     'face'
@@ -9848,7 +9932,8 @@ function ProfileRail({
                         jsx(Avatar, { row, size: RAIL_FACE }, 'avatar'),
                         rollup,
                         railTitle(row.label || row.name, rollup, t),
-                        row
+                        row,
+                        aggregatePaint([row.name], lights)
                       )
                     },
                     `member-${row.name}`
@@ -10527,11 +10612,15 @@ function ProfileRow({
   // NOTHING unless he picked one (see fillOf: "fill is opt-in").
   const fill = fillOf(row)
   // P8b: this row's dot is the AGGREGATE of the profile's sessions, written by
-  // the roster poll (see rosterRollups). Until one lands — the first render, or a
+  // the roster poll (see rollupsFromLights). Until one lands — the first render, or a
   // store the poll could not read — there is no rollup at all and core's own
   // `SessionStatusDot` draws, which is exactly what this slot did before.
   const dots = useValue($profileDots)
+  const lights = useValue($profileLights)
   const rollup = dots?.[row.name] || null
+  // What this row's light should BE — and which session to ask core about (see
+  // aggregatePaint). Nothing here picks a colour.
+  const paint = aggregatePaint([row.name], lights)
   // The pane paints its OWN dot whenever it has a rollup for this profile — an
   // IDLE rollup included, as the neutral dot. Handing the cell back to core's
   // per-session dot on idle would put blue on the row for a merely running
@@ -10638,20 +10727,19 @@ function ProfileRow({
                             // same size and sit in the same cell, so a profile
                             // going amber cannot shift the list.
                             jsx(SidebarRowLead, {
-                              children: rollup
-                                ? jsx('span', {
-                                    'aria-label': dotLabel,
-                                    'data-profile-dot': rollup.state,
-                                    className: cn(
-                                      ROLLUP_DOT[rollup.state],
+                              children:
+                                rollup || paint
+                                  ? rollupLightNode({
+                                      bare: true,
+                                      label: dotLabel,
+                                      paint,
+                                      rollup,
+                                      slot: 'row',
                                       // Same breathing as the rail: a running session is
                                       // visible as MOTION, never as a colour on a profile.
-                                      rollup.pulse && rollup.state === 'idle' && 'animate-pulse'
-                                    ),
-                                    role: 'status',
-                                    title: dotTitle
-                                  })
-                                : jsx(SessionStatusDot, { storedSessionId: row.sessionId })
+                                      title: dotTitle
+                                    })
+                                  : jsx(SessionStatusDot, { storedSessionId: row.sessionId })
                             }),
                             jsx('span', {
                               className: 'min-w-0 truncate font-medium',
@@ -10676,7 +10764,7 @@ function ProfileRow({
                         // modelled on, and the second half of the user's ask
                         // ("show a number for how many session statusdots are
                         // active"). It counts what AWAITS him — waiting + unread
-                        // (see rosterRollups) — never a session that is only
+                        // (see rollupsFromLights) — never a session that is only
                         // running. Only for more than one: a lone "1" would just
                         // repeat the dot, which is exactly why the number
                         // disappears the moment one of two is read while the
@@ -15344,6 +15432,7 @@ function MessengerPane() {
   // roster rows read, so a disc and a row can never disagree.
   const persoProfile = useValue($persoProfile)
   const profileDots = useValue($profileDots)
+  const profileLights = useValue($profileLights)
   const railSectionOrder = useValue($railSectionOrder)
   const openNames = rows.map(row => row.name).sort()
   const sessions = useQuery({
@@ -16239,6 +16328,66 @@ function MessengerPane() {
     const railSectionIds = railSections.map(section => String(section.id))
     const railFiled = { ...botFiled, ...filedByProfile }
 
+    const railBlocksList = railBlocks({
+      collapsed: model.collapsed || [],
+      filed: railFiled,
+      order: profileOrder,
+      rows,
+      sections: railSections
+    })
+
+    if (DEBUG_RAIL_DOTS) {
+      const probe = (railBlocksList || [])
+        .filter(block => block.kind === 'group')
+        .map(block => {
+          const light = folderRollup(block.rows, profileDots)
+
+          const paint = aggregatePaint(
+            block.rows.map(member => member.name),
+            profileLights
+          )
+
+          return {
+            count: light.count,
+            folder: block.name,
+            members: block.rows.map(
+              member =>
+                `${member.name}:${profileDots?.[member.name]?.state || 'none'}:${aggregatePaint([member.name], profileLights)?.witness || '-'}`
+            ),
+            pulse: light.pulse,
+            state: light.state,
+            witness: paint?.witness || paint?.state || '-'
+          }
+        })
+      // Per-profile: what the row's light names, and what the pane decided about
+      // it. This is the line that answers "why is THIS row dark".
+      const detail = {}
+
+      for (const row of rows || []) {
+        const light = profileLights?.[row.name]
+        const paint = aggregatePaint([row.name], profileLights)
+
+        detail[row.name] = [
+          light?.newest || '-',
+          light?.newestLive || '-',
+          paint?.mode || 'none',
+          paint?.witness || '-',
+          profileDots?.[row.name]?.state || '-'
+        ].join('|')
+      }
+
+      const line = JSON.stringify({
+        folders: probe,
+        profiles: detail,
+        rows: (rows || []).length
+      })
+
+      if (line !== railDotProbeLast) {
+        railDotProbeLast = line
+        console.error('[personae] rail dots ' + line)
+      }
+    }
+
     body = jsxs('div', {
       // The rail sits BESIDE the list, not above it: the pane is a 280px
       // column, and a horizontal strip of twenty-six faces would eat a row of
@@ -16251,14 +16400,9 @@ function MessengerPane() {
           // open group, unfiled profiles after — the same section store the
           // roster's group boxes fold with, so a fold lands in BOTH views
           // (Pedro, 2026-12-01: "these options should apply to both views").
-          blocks: railBlocks({
-            collapsed: model.collapsed || [],
-            filed: railFiled,
-            order: profileOrder,
-            rows,
-            sections: railSections
-          }),
+          blocks: railBlocksList,
           dots: profileDots,
+          lights: profileLights,
           onEditProfile: setEditingProfileRow,
           onEditGroup: block => setEditingFolderId(String(block.id)),
           onFileInto: (name, sectionId) => moveToSection([name], sectionId),
@@ -16986,6 +17130,8 @@ export const __internals = {
   railTokenId,
   railTokenKind,
   folderRollup,
+  aggregatePaint,
+  $profileLights,
   orderSections,
   reorderSectionIds,
   bucketFolded,
@@ -17045,8 +17191,6 @@ export const __internals = {
   $profileDots,
   DOT_TITLE_KEY,
   dotStateFor,
-  DOT_LIST_TTL_MS,
-  dotListCache,
   liveStatusForRow,
   liveStatusMap,
   stateForRow,
@@ -17054,7 +17198,7 @@ export const __internals = {
   ROLLUP_DOT,
   ROLLUP_INK,
   ROLLUP_LIST_LIMIT,
-  rosterRollups,
+  rollupsFromLights,
   dragArmed,
   guardClick,
   ITEM_DRAG_THRESHOLD,
