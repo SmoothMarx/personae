@@ -481,7 +481,7 @@ const AVATAR_ROW_SIZE = 17
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.12.5'
+const BUILD = '2.12.6'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 14
@@ -491,14 +491,24 @@ const AVATAR_HEAD_SIZE = 14
  *  ever pointed at a build that predates that fix, and `cron_output` is a pane-
  *  side-only token. A scheduler run must never be drawn as if it were a chat. */
 const NON_CONVERSATION_SOURCES = new Set(['cron', 'cron_output', 'webhook'])
-/** What Bot Mode titles its canonical DM with. Those sessions are created with
- *  `hidden: true` on purpose ("Bot Mode sessions are plugin-owned" — see
- *  hermes-bots/canonical-chat.ts), so every listing that omits hidden rows makes a
- *  bot look abandoned: bill-burr's newest conversation was a 25-message "Bot Chat"
- *  from Nov 27 and this pane showed nothing (Pedro, 2026-12-01). A hidden row is
- *  dropped EXCEPT when it is a bot's own chat: that row is the bot's recent
- *  history, and the reason it is hidden is a sidebar it is not in. */
+/** What Bot Mode titles its canonical DM with (see `hermes-bots/canonical-chat.ts`).
+ *
+ *  A Bot Chat is NOT a conversation in this list (Pedro, 2026-12-03: "remove the bot
+ *  chats from the conversation list"). It was merged in on purpose for a fortnight —
+ *  a bot whose newest activity was its DM read as silent otherwise — but it is the
+ *  bot's own inbox, not something a human resumes, and in a list that ALSO carries
+ *  every profile's real conversations it is noise. The Bots pane owns that row.
+ *
+ *  `hidden` is NOT the test. Core also hides real conversations (cody's "Friendly
+ *  greeting", 2 messages, hidden and not archived), and dropping every hidden row
+ *  lost them (Pedro, 2026-12-03: "a few missing in a few profiles"). So: keep every
+ *  row, hidden or not, and drop only Bot Mode's own chats. */
 const BOT_CHAT_TITLE = 'Bot Chat'
+
+/** The room a dragged PROFILE ROW opens for itself, in px (the roster's rails). */
+const RAIL_MAKE_WAY = 18
+/** The room a dragged SESSION makes for itself in the list, in px. */
+const SESSION_MAKE_WAY = 12
 
 /** Is this row a bot's canonical chat (the hidden-by-design one)? */
 function isBotChatSession(session) {
@@ -507,56 +517,15 @@ function isBotChatSession(session) {
   return String(session?.title || '').trim().startsWith(BOT_CHAT_TITLE)
 }
 
-/**
- * A bot's canonical DM, fetched through the ONLY door that returns hidden rows:
- * `session.list` honours `include_hidden` just when an exact `title` is given
- * (gateway/platforms/api_server.py: "a blanket hidden listing stays off this client
- * surface"). So the probe names the title. Cached per profile — a 5s poll must not
- * re-read thirty stores for a row that changes when a bot is talked to.
- */
-const RAIL_MAKE_WAY = 18
-/** The room a dragged SESSION makes for itself in the list, in px. */
-const SESSION_MAKE_WAY = 12
-const BOT_CHAT_TTL_MS = 60000
-const botChatCache = new Map()
-
-async function fetchBotChat(profile) {
-  const hit = botChatCache.get(profile)
-
-  if (hit && Date.now() - hit.at < BOT_CHAT_TTL_MS) {
-    return hit.row
-  }
-
-  let row = null
-
-  try {
-    const res = await host.request('session.list', {
-      include_hidden: true,
-      limit: 1,
-      profile,
-      title: BOT_CHAT_TITLE
-    })
-
-    const rows = Array.isArray(res?.sessions) ? res.sessions : []
-
-    row = rows.find(entry => isBotChatSession(entry)) || null
-  } catch {
-    // A backend that refuses the probe is not a reason to lose the page it already
-    // returned: no bot chat is what the list showed before this ever existed.
-    row = null
-  }
-
-  botChatCache.set(profile, { at: Date.now(), row })
-
-  return row
-}
-
-/** The rows a listing may show: conversations, and bot chats even while hidden. */
+/** The rows a listing may show: every conversation, and NOT Bot Mode's own DMs.
+ *
+ *  Hidden is deliberately not consulted — it is core's sidebar flag, and real
+ *  conversations carry it (see BOT_CHAT_TITLE). */
 function listedSessionRows(rows) {
   return (Array.isArray(rows) ? rows : []).filter(
     session =>
       !NON_CONVERSATION_SOURCES.has(String(session?.source || '').trim().toLowerCase()) &&
-      (!session?.hidden || isBotChatSession(session))
+      !isBotChatSession(session)
   )
 }
 /** Sources the app itself talks through — the ambient default, no chip. Every
@@ -6531,17 +6500,7 @@ async function listProfileSessions(profile, pageSize = SESSIONS_PER_PROFILE) {
   const page = async limit => {
     const res = await host.request('session.list', { include_hidden: true, limit, profile })
     const raw = Array.isArray(res?.sessions) ? res.sessions : []
-    const rows = listedSessionRows(raw)
-
-    // Bot Mode's DM is born hidden, and a listing cannot ask for hidden rows in bulk —
-    // so it is asked for BY TITLE and merged in. Without this a bot whose newest
-    // activity was a Bot Chat reads as silent (Pedro, 2026-12-01, bill-burr).
-    const botChat = await fetchBotChat(profile)
-    const merged = botChat && !rows.some(entry => String(entry.id) === String(botChat.id))
-      ? [...rows, botChat]
-      : rows
-
-    return { count: raw.length, sessions: listedSessionRows(merged) }
+    return { count: raw.length, sessions: listedSessionRows(raw) }
   }
 
   let limit = Math.max(SESSIONS_PER_PROFILE, Number(pageSize) || SESSIONS_PER_PROFILE)

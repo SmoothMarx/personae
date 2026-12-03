@@ -10496,33 +10496,41 @@ check(
   })()
 )
 
-// ── 2.12.0: a bot's latest conversation is a HIDDEN "Bot Chat" — show it ────
+// ── 2.12.6: a Bot Chat is NOT a conversation, and `hidden` is not the test ──
+// Pedro, 2026-12-03: "remove the bot chats from the conversation list" and, in the
+// same breath, "a few missing in a few profiles". Both halves are one predicate:
+// Bot Mode's own DM is dropped BY NAME, while `hidden` — core's sidebar flag, which
+// real conversations also carry (cody's "Friendly greeting") — decides nothing.
 
 check(
-  'a hidden Bot Chat is listed; any other hidden row is not',
+  'a Bot Chat is dropped from the list; a HIDDEN conversation is kept',
   (() => {
     const rows = [
       { hidden: true, id: 'a', title: 'Bot Chat' },
       { hidden: true, id: 'e', title: 'Bot Chat (retired 2026-11-20)' },
-      { hidden: true, id: 'b', title: 'internal' },
+      { hidden: true, id: 'b', title: 'internal conversation' },
       { hidden: false, id: 'c', title: 'Real work' },
       { hidden: false, id: 'd', title: 'cron thing', source: 'cron' }
     ]
 
-    return __internals.listedSessionRows(rows).map(row => row.id).join(',') === 'a,e,c'
+    return __internals.listedSessionRows(rows).map(row => row.id).join(',') === 'b,c'
   })(),
   JSON.stringify(__internals.listedSessionRows([
     { hidden: true, id: 'a', title: 'Bot Chat' },
-    { hidden: true, id: 'b', title: 'internal' },
+    { hidden: true, id: 'b', title: 'internal conversation' },
     { hidden: false, id: 'c', title: 'Real work' }
   ]).map(row => row.id))
 )
 check(
-  '…and the listing ASKS for hidden rows, or it would never see one',
+  '…and a Bot Chat never reaches a row even when it is the newest thing a bot did',
   (() => {
-    const src = readFileSync(new URL('./plugin.js', import.meta.url), 'utf8')
+    const rows = [
+      { hidden: true, id: 'dm', source: 'local', title: 'Bot Chat' },
+      { hidden: false, id: 'old', source: 'desktop', title: 'Two weeks ago' }
+    ]
+    const drawn = __internals.listedSessionRows(rows)
 
-    return (src.match(/host\.request\('session\.list', \{ include_hidden: true,/g) || []).length === 2
+    return drawn.length === 1 && drawn[0].id === 'old'
   })()
 )
 
@@ -10590,19 +10598,16 @@ check(
   })()
 )
 
-const botChatCallsBefore = h.requests.filter(row => row.method === 'session.list' && row.params?.title).length
+const titleProbesBefore = h.requests.filter(row => row.method === 'session.list' && row.params?.title).length
 
 await __internals.listProfileSessions('bb')
 
-const botChatCalls = h.requests.filter(row => row.method === 'session.list' && row.params?.title).slice(botChatCallsBefore)
+const titleProbes = h.requests.filter(row => row.method === 'session.list' && row.params?.title).slice(titleProbesBefore)
 
 check(
-  "the bot's hidden DM is asked for BY TITLE — the only door that returns hidden rows",
-  botChatCalls.length >= 1 &&
-    botChatCalls[0].params.title === 'Bot Chat' &&
-    botChatCalls[0].params.include_hidden === true &&
-    botChatCalls[0].params.profile === 'bb',
-  JSON.stringify(botChatCalls[0]?.params || null)
+  'the pane does not go looking for a Bot Chat any more — the row is not its to show',
+  titleProbes.length === 0,
+  JSON.stringify(titleProbes.map(row => row.params))
 )
 
 // ── 2.12.3: which disc opens the gap (the bug was reading `before` as a name) ──
