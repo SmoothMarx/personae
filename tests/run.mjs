@@ -10586,6 +10586,27 @@ check(
     `bubble=${open.rail.indexOf('data-rail-folder-bubble')} group=${open.rail.indexOf('data-rail-group="sec-1"')} member=${open.rail.indexOf('data-rail-member')}`
   )
   check(
+    'the bubble unrolls out of the folder head, then the cards pour into it',
+    (() => {
+      const shipped = readFileSync(new URL('./plugin.js', import.meta.url), 'utf8')
+
+      return (
+        shipped.includes('function expandBubble(container, sectionIds)') &&
+        // it measures the HEAD, so the fold it starts from is the folder's own
+        shipped.includes("bubble.querySelector?.('[data-rail-group]')") &&
+        // …and the animation is a height from head to full, clipped
+        shipped.includes('{ height: `${headHeight}px`, overflow: \'hidden\' }') &&
+        shipped.includes('{ height: `${fullHeight}px`, overflow: \'hidden\' }') &&
+        // reduced motion is honoured before anything is measured-thrown at it
+        shipped.includes("matchMedia?.('(prefers-reduced-motion: reduce)')") &&
+        // …and it runs BEFORE the pour, not after
+        shipped.indexOf('expandBubble(railRef.current, opened)') <
+          shipped.indexOf('pourOutMembers(railRef.current, opened)')
+      )
+    })(),
+    'the bubble does not expand out of the folder'
+  )
+  check(
     'a folded folder is a plain disc — no bubble, and its own head still there',
     renderFace({ face: 'collage' }, ['sec-1']).rail.includes('data-rail-group="sec-1"') &&
       !renderFace({ face: 'collage' }, ['sec-1']).rail.includes('data-rail-folder-bubble'),
