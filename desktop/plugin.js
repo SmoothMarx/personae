@@ -560,7 +560,7 @@ const AVATAR_ROW_SIZE = 17
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.13.1'
+const BUILD = '2.13.2'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 14
@@ -10025,12 +10025,11 @@ function ProfileRail({
                               // see readFolderPicture), and `cover` keeps a raw
                               // fallback filled too. The picked colour stays behind
                               // it for the one path that has no canvas at all.
+                              // The colour stays behind WHATEVER face is picked —
+                              // it is the backdrop a glyph sits on and the thing
+                              // that shows through a picture's own transparency.
                               background: block.color || 'var(--chrome-action-hover)',
-                              backgroundImage:
-                                face === 'image' && block.image ? `url(${block.image})` : undefined,
-                              backgroundPosition: 'center',
-                              backgroundRepeat: 'no-repeat',
-                              backgroundSize: 'cover',
+                              overflow: 'hidden',
                               // The colour is the BACKGROUND, so a glyph on it has to
                               // be legible: white on a picked swatch, and never over
                               // a picture.
@@ -10039,7 +10038,28 @@ function ProfileRail({
                               width: RAIL_FACE
                             },
                             children: face === 'image' && block.image
-                              ? null
+                              ? // An <img> with `object-fit`, not a CSS background:
+                                // a background can be re-sized by any rule that
+                                // touches the element, and a picture that came back
+                                // from the store looks wrong at exactly the moment
+                                // the user is checking that it survived
+                                // (Pedro, 2026-12-04: "I just selected the other
+                                // icons, then selected the image again and it's
+                                // misized").
+                                jsx(
+                                  'img',
+                                  {
+                                    alt: '',
+                                    src: block.image,
+                                    style: {
+                                      display: 'block',
+                                      height: RAIL_FACE,
+                                      objectFit: 'cover',
+                                      width: RAIL_FACE
+                                    }
+                                  },
+                                  'picture'
+                                )
                               : face === 'icon' && block.icon
                                 ? jsx(Codicon, { name: block.icon }, 'glyph')
                                 : block.rows?.length
@@ -10089,9 +10109,29 @@ function ProfileRail({
             ),
             // The members, drawn ONLY while the group is open — collapsing is
             // exactly "they expand to show the profile list of that group".
+            //
+            // They are drawn inside ONE bubble in the folder's own colour. This
+            // is the rail — the place the user actually groups profiles (Pedro,
+            // 2026-12-04: "folders already exist on perso in the vertical rail.
+            // that is how i'm grouping profiles") — so membership has to be
+            // visible here and not only in the roster body.
             ...(block.collapsed
               ? []
-              : block.rows.map((row, index) => {
+              : [
+                  jsx(
+                    'div',
+                    {
+                      'data-rail-folder-bubble': String(block.id),
+                      className: 'flex w-full shrink-0 flex-col items-center gap-1',
+                      style: {
+                        background: block.color
+                          ? profileColorSoft(block.color, 22)
+                          : 'var(--chrome-action-hover)',
+                        border: block.color ? `1px solid ${block.color}` : undefined,
+                        borderRadius: 10,
+                        padding: '3px 1px 4px'
+                      },
+                      children: block.rows.map((row, index) => {
                   const rollup = dots?.[row.name] || null
 
                   // A wrapper only because the pour needs a node to animate: the
@@ -10116,7 +10156,11 @@ function ProfileRail({
                     },
                     `member-${row.name}`
                   )
-                }))
+                      })
+                    },
+                    `rail-bubble-${block.id}`
+                  )
+                ])
           ]
         }),
         // The drag made visible: the face follows the pointer. `pointer-events-none`
@@ -15416,11 +15460,7 @@ function EditFolderDialog({ onClose, open, section }) {
                   // The SAME rule the rail draws, so what the dialog shows is
                   // what the folder will look like (filled, colour behind).
                   background: color || 'var(--chrome-action-hover)',
-                  // The SAME face rule the rail draws.
-                  backgroundImage: face === 'image' && image ? `url(${image})` : undefined,
-                  backgroundPosition: 'center',
-                  backgroundRepeat: 'no-repeat',
-                  backgroundSize: 'cover',
+                  overflow: 'hidden',
                   borderRadius: AVATAR_RADIUS,
                   color: color && face !== 'image' ? '#fff' : 'var(--ui-text-secondary)',
                   display: 'flex',
@@ -15432,7 +15472,15 @@ function EditFolderDialog({ onClose, open, section }) {
                 },
                 children:
                   face === 'image' && image
-                    ? null
+                    ? jsx(
+                        'img',
+                        {
+                          alt: '',
+                          src: image,
+                          style: { display: 'block', height: 40, objectFit: 'cover', width: 40 }
+                        },
+                        'picture'
+                      )
                     : face === 'icon' && icon
                       ? jsx(Codicon, { name: icon }, 'glyph')
                       : jsx(Codicon, { name: 'folder' }, 'glyph')
@@ -15477,16 +15525,14 @@ function EditFolderDialog({ onClose, open, section }) {
                       type: 'button',
                       variant: 'ghost',
                       children: image
-                        ? jsx('span', {
-                            'aria-hidden': 'true',
+                        ? jsx('img', {
+                            alt: '',
+                            src: image,
                             style: {
-                              backgroundImage: `url(${image})`,
-                              backgroundPosition: 'center',
-                              backgroundRepeat: 'no-repeat',
-                              backgroundSize: 'cover',
                               borderRadius: AVATAR_RADIUS,
                               display: 'block',
                               height: 24,
+                              objectFit: 'cover',
                               width: 24
                             }
                           })
