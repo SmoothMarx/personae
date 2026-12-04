@@ -10681,6 +10681,44 @@ check(
     'the bubble adds horizontal chrome on open, so the face moves'
   )
   check(
+    'a session he is READING stays in Unread until he clicks away',
+    (() => {
+      // opened (watermark moved past the activity), but held: still Unread
+      const heldOpen = __internals.sessionBucket('idle', { activeMs: 5, held: true, seenAt: 99 })
+      const released = __internals.sessionBucket('idle', { activeMs: 5, seenAt: 99 })
+      // a run in flight is motion, and a pin outranks the hold
+      const running = __internals.sessionBucket('working', { activeMs: 5, held: true, seenAt: 99 })
+      const pinned = __internals.sessionBucket('idle', { activeMs: 5, held: true, pinned: true, seenAt: 99 })
+
+      return heldOpen === 'unread' && released === 'read' && running === 'running' && pinned === 'pinned'
+    })(),
+    'the row leaves Unread the moment it is clicked'
+  )
+  check(
+    'the flat list files a pin under Pinned, and a held row under Unread',
+    (() => {
+      const items = __internals.flatSessionItems({
+        byProfile: { alpha: [{ id: 's1', title: 'one' }, { id: 's2', title: 'two' }] },
+        focusedId: 's2',
+        groups: {},
+        heldIds: ['s2'],
+        hidden: {},
+        links: {},
+        pinnedIds: ['s1'],
+        profiles: ['alpha'],
+        released: {},
+        revealed: false,
+        searching: false,
+        seen: { s2: 9 },
+        states: {}
+      })
+      const byId = Object.fromEntries(items.map(item => [item.session?.id, item.bucket]))
+
+      return byId.s1 === 'pinned' && byId.s2 === 'unread'
+    })(),
+    'pins or the unread hold are dropped before the flat list buckets them'
+  )
+  check(
     'the sections run Running → Pinned → Unread → Read',
     __internals.BUCKETS.join(',') === 'running,pinned,unread,read' &&
       ['running', 'pinned', 'unread', 'read'].every(

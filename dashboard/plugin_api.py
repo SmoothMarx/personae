@@ -356,6 +356,8 @@ async def conversations(
     if db is None:
         return {"profile": profile, "count": 0, "sessions": []}
 
+    denied = _denied_sources()
+
     try:
         rows: List[Dict[str, Any]] = db.list_sessions_rich(
             limit=max(limit * 3, 300),
@@ -364,6 +366,24 @@ async def conversations(
             include_hidden=True,
             include_children=True,
         )
+        # A WATCHER CAN STARVE THE PAGE. One cron job writing a row a minute
+        # filled every page of scholes' store with machine runs — 600 of them —
+        # and the deny list below emptied the answer while thirteen human
+        # conversations sat just behind them (Pedro, 2026-12-04: "scholes tab
+        # shows …" nothing, and marv/tuchman likewise). The unfiltered page is
+        # kept for COLLAPSING (a chain must not break at a dropped segment), so
+        # a second, source-filtered page is unioned in: whatever the machine
+        # runs did to the first page, the human rows are IN the answer.
+        human_rows = db.list_sessions_rich(
+            limit=max(limit * 3, 300),
+            exclude_sources=sorted(denied),
+            order_by_last_active=True,
+            compact_rows=True,
+            include_hidden=True,
+            include_children=True,
+        )
+        known = {row.get("id") for row in rows}
+        rows.extend(row for row in human_rows if row.get("id") not in known)
     except Exception as exc:  # noqa: BLE001 - a broken store must not 500 the pane
         return {"error": f"{type(exc).__name__}: {exc}", "profile": profile, "sessions": []}
     finally:
@@ -371,8 +391,6 @@ async def conversations(
             db.close()
         except Exception:
             pass
-
-    denied = _denied_sources()
 
     # COLLAPSE FIRST, FILTER SECOND. Chains are built over every row in the store:
     # filtering first breaks a chain at whatever segment it dropped (a machine-run
