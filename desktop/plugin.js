@@ -532,7 +532,7 @@ const ARCHIVE_OPEN_KEY = 'personae-archive-open-v1'
  *  desktop.log, which is how a pane can answer a question about ITS OWN runtime
  *  without asking the user to read a screen back. Armed for the profile whose
  *  listing comes back empty while its store plainly holds conversations. */
-const DEBUG_PROFILE_PROBE = false
+const DEBUG_PROFILE_PROBE = true
 
 /** TEMPORARY: one line per CHANGE in what the rail's dots are made of, so the app
  *  log can answer "why is this folder's light not lit" without guessing. */
@@ -560,7 +560,7 @@ const AVATAR_ROW_SIZE = 17
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.12.36'
+const BUILD = '2.12.39'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 14
@@ -6999,6 +6999,10 @@ async function listProfileSessions(profile, pageSize = SESSIONS_PER_PROFILE) {
             hasRest: typeof ctxRef?.rest,
             limit,
             profile,
+            // `scope` is the gateway's own answer to "which home did I read": a
+            // profile read that lands on another profile explains an empty list
+            // that looks like an empty profile.
+            scope: res && typeof res === 'object' ? res.scope : null,
             reply: res && typeof res === 'object' ? Object.keys(res) : typeof res
           })
       )
@@ -7126,12 +7130,13 @@ async function listConversations(profile, limit = SESSIONS_FILL_CAP, { force = f
       `/conversations?profile=${encodeURIComponent(profile)}&limit=${Number(limit) || SESSIONS_FILL_CAP}`
     )
   } catch (error) {
-    if (force) {
-      doorRefusals.set(String(profile), String(error?.message || error))
-    }
+    doorRefusals.set(String(profile), String(error?.message || error))
 
-    if (DEBUG_PROFILE_PROBE && force) {
-      console.error('[personae] conversations door threw ' + JSON.stringify({ message: String(error?.message || error), profile }))
+    if (DEBUG_PROFILE_PROBE) {
+      console.error(
+        '[personae] conversations door threw ' +
+          JSON.stringify({ limit, message: String(error?.message || error), profile })
+      )
     }
 
     return null
@@ -7242,6 +7247,25 @@ async function refreshSessions(names, pageSize = SESSIONS_PER_PROFILE) {
   )
 
   $loadFailures.set(failed)
+
+  if (DEBUG_PROFILE_PROBE && pageSize > SESSIONS_PER_PROFILE) {
+    // Only the DEEP read (a profile being expanded, or the flat list) says what
+    // the store actually handed back: a pane that draws nothing needs its reason.
+    console.error(
+      '[personae] sessions read ' +
+        JSON.stringify(
+          Object.fromEntries(
+            pairs.map(([name, page]) => [
+              name,
+              {
+                count: Array.isArray(page) ? page.length : (page?.count ?? 0),
+                first: (Array.isArray(page) ? page[0]?.id : page?.sessions?.[0]?.id) || '-'
+              }
+            ])
+          )
+        )
+    )
+  }
 
   return Object.fromEntries(pairs)
 }

@@ -63,6 +63,24 @@ Copy `desktop/plugin.js` into `<hermes home>/desktop-plugins/personae/`, then re
   switches itself off on the first `404` and body search falls back to the session
   metadata the RPC surface already gives it — never an error, never a retry loop.
 
+### The backend, for every profile at once
+
+A Hermes profile is an island: `hermes plugins install` writes into **one** home and
+enables it in **one** `config.yaml`. The pane reads every profile, so a backend installed
+into one profile looks broken the moment you click another — the REST door it needs
+(`/api/plugins/personae/…`) simply does not exist there.
+
+```bash
+./install-all-profiles.sh             # link + enable in every profile
+./install-all-profiles.sh --copy      # copy instead of symlink
+./install-all-profiles.sh --dry-run   # say what would change, touch nothing
+```
+
+Idempotent, and it never repoints an install that already works. Then restart the process
+that mounts plugin routers — they mount **once at import**, so an edited `api.py` on disk
+changes nothing until that process re-imports it.
+
+
 ### What the backend may touch
 Only two kinds of door, both documented:
 
