@@ -9125,11 +9125,40 @@ h.rest.byProfile = {}
       'a newer turn was read without him'
     )
     check(
-      'a row he never opened stays unread, and running/waiting keep their bucket',
-      __internals.sessionBucket('unread', { activeMs: 1000, seenAt: 0 }) === 'unread' &&
-        __internals.sessionBucket('working', { activeMs: 1000, seenAt: 9999 }) === 'running' &&
+      'a row the pane has never recorded is READ — first sight is not a backlog',
+      __internals.sessionBucket('unread', { activeMs: 1000, seenAt: 0 }) === 'read' &&
+        __internals.sessionBucket(undefined, { activeMs: 5000, seenAt: 0 }) === 'read',
+      'an unseeded row was painted unread'
+    )
+    check(
+      'an IDLE row that moved after he opened it lands in Unread — the state the list never reached',
+      __internals.sessionBucket(undefined, { activeMs: 2000, seenAt: 1000 }) === 'unread' &&
+        __internals.sessionBucket('idle', { activeMs: 2000, seenAt: 1000 }) === 'unread' &&
+        __internals.sessionBucket('idle', { activeMs: 1000, seenAt: 1000 }) === 'read',
+      'idle rows never reach Unread'
+    )
+    check(
+      'running and waiting keep their bucket whatever the watermark says',
+      __internals.sessionBucket('working', { activeMs: 1000, seenAt: 9999 }) === 'running' &&
         __internals.sessionBucket('needs-input', { activeMs: 1000, seenAt: 9999 }) === 'unread',
       'the bucket rule changed shape'
+    )
+    check(
+      'seeding records first sight and never overwrites what he actually opened',
+      (() => {
+        __internals.$seen.set({ opened: 9000 })
+
+        return (
+          __internals.seedSeen([
+            ['fresh', 4000],
+            ['opened', 1000]
+          ])['fresh'] === 4000 &&
+          __internals.$seen.get().opened === 9000 &&
+          // a second seed of a known id changes nothing
+          __internals.seedSeen([['fresh', 9999]])['fresh'] === 4000
+        )
+      })(),
+      'the seed either missed a row or overwrote an open'
     )
     check(
       'the watermark records the moment, and never moves backwards',
@@ -9576,8 +9605,11 @@ h.rest.byProfile = {}
   // ── the dividers: Unread · Running · Read ────────────────────────────────
   check(
     'a session files under Unread / Running / Read from its own state',
-    __internals.sessionBucket('working') === 'running' &&
-      __internals.sessionBucket('unread') === 'unread' &&
+    __internals.sessionBucket('idle', { activeMs: 2000, seenAt: 1000 }) === 'unread' &&
+      __internals.sessionBucket('working') === 'running' &&
+      __internals.sessionBucket('unread', { activeMs: 2000, seenAt: 1000 }) === 'unread' &&
+      // never seen: read, not a backlog
+      __internals.sessionBucket('unread') === 'read' &&
       // A session WAITING on him is not running and certainly not read.
       __internals.sessionBucket('needs-input') === 'unread' &&
       __internals.sessionBucket('idle') === 'read' &&
@@ -9719,8 +9751,9 @@ h.rest.byProfile = {}
       }
       __internals.$sessionGroups.set({})
       __internals.$hiddenSessions.set({})
-      __internals.$sessionStates.set({ 'read-me': 'unread' })
-      __internals.$seen.set({})
+      __internals.$sessionStates.set({ 'read-me': 'idle' })
+      // The ledger says he saw an OLDER moment: the row has moved since.
+      __internals.$seen.set({ 'read-me': (nowS - 1000) * 1000 })
 
       const unreadMarkup = render()
       const before = [...unreadMarkup.matchAll(/data-divider="([^"]+)"/g)].map(m => m[1]).join(',')
@@ -9736,7 +9769,7 @@ h.rest.byProfile = {}
 
       return before === 'unread' && after === 'read'
     })(),
-    'the row did not move out of Unread'
+    'an idle row that moved since he read it did not reach Unread, or never left it'
   )
   check(
     'a bucket with nothing in it draws no divider (and no empty label)',
@@ -10584,6 +10617,38 @@ check(
       open.rail.indexOf('data-rail-group="sec-1"') &&
       open.rail.indexOf('data-rail-group="sec-1"') < open.rail.indexOf('data-rail-member'),
     `bubble=${open.rail.indexOf('data-rail-folder-bubble')} group=${open.rail.indexOf('data-rail-group="sec-1"')} member=${open.rail.indexOf('data-rail-member')}`
+  )
+  check(
+    'closing plays the opening backwards, and the fold waits for the motion',
+    (() => {
+      const shipped = readFileSync(new URL('./plugin.js', import.meta.url), 'utf8')
+
+      return (
+        shipped.includes('function foldBubble(container, sectionId, done)') &&
+        // the cards return to the deck pose the pour started from
+        shipped.includes("transform: 'translateY(-22px) scale(0.8) rotate(-6deg)'") &&
+        // the bubble shrinks from full to head, the same heights, the other way
+        shipped.includes('{ height: `${fullHeight}px`, overflow: \'hidden\' }') &&
+        // and the collapse only happens once the animation settles
+        shipped.includes('foldingRef.current = String(block.id)') &&
+        shipped.includes('shrink.finished.then(settle, settle)')
+      )
+    })(),
+    'a close is an instant jump again'
+  )
+  check(
+    'the rail is a fixed width with a reserved scrollbar gutter',
+    (() => {
+      const shipped = readFileSync(new URL('./plugin.js', import.meta.url), 'utf8')
+
+      return (
+        shipped.includes('const RAIL_WIDTH = 58') &&
+        shipped.includes("scrollbarGutter: 'stable'") &&
+        // wider gutters between folders so an opening bubble has room
+        shipped.includes('flex-col items-center gap-2 overflow-y-auto')
+      )
+    })(),
+    'the rail still resizes when it scrolls'
   )
   check(
     'the bubble unrolls out of the folder head, then the cards pour into it',
