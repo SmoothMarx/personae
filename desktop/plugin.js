@@ -560,7 +560,7 @@ const AVATAR_ROW_SIZE = 17
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.13.2'
+const BUILD = '2.13.3'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 14
@@ -9957,16 +9957,35 @@ function ProfileRail({
             // profiledisc on it files the profile in; dragging the folder itself
             // re-orders the sections (the user, 2026-12-03: "allow the re-sorting of
             // folders").
+            // ONE bubble per OPEN folder: the face, its label and the profiles
+            // inside it are a single object in the rail (the user, 2026-12-04:
+            // "wrap the folder as well in the bubble"). Collapsed folders draw
+            // no bubble and no members — folding is what makes it a plain disc.
             jsx(
+              'div',
+              {
+                'data-rail-folder-bubble': block.collapsed ? undefined : String(block.id),
+                className: 'flex w-full shrink-0 flex-col items-center',
+                style: {
+                  background:
+                    !block.collapsed && block.color ? profileColorSoft(block.color, 22) : undefined,
+                  border:
+                    !block.collapsed && block.color ? `1px solid ${block.color}` : undefined,
+                  borderRadius: block.collapsed ? undefined : 10,
+                  gap: block.collapsed ? 0 : 4,
+                  // The make-way margin and the drag lift belong to the WHOLE
+                  // bubble: a folder moves as one object.
+                  marginTop: makeWay ? gapHalf : 0,
+                  padding: block.collapsed ? undefined : '3px 1px 4px',
+                  transform: lift ? `translateY(-${gapHalf}px)` : undefined,
+                  transition: 'margin-top 150ms ease-out, transform 150ms ease-out'
+                },
+                children: [
+                  jsx(
               'div',
               {
                 'aria-hidden': makeWay ? 'true' : undefined,
                 className: 'relative w-full shrink-0',
-                style: {
-                  marginTop: makeWay ? gapHalf : 0,
-                  transform: lift ? `translateY(-${gapHalf}px)` : undefined,
-                  transition: 'margin-top 150ms ease-out, transform 150ms ease-out'
-                },
                 children: jsx(
               'button',
               {
@@ -10107,31 +10126,14 @@ function ProfileRail({
               },
               `slot-${slot}`
             ),
-            // The members, drawn ONLY while the group is open — collapsing is
-            // exactly "they expand to show the profile list of that group".
-            //
-            // They are drawn inside ONE bubble in the folder's own colour. This
-            // is the rail — the place the user actually groups profiles (the user,
-            // 2026-12-04: "folders already exist on perso in the vertical rail.
-            // that is how i'm grouping profiles") — so membership has to be
-            // visible here and not only in the roster body.
-            ...(block.collapsed
-              ? []
-              : [
-                  jsx(
-                    'div',
-                    {
-                      'data-rail-folder-bubble': String(block.id),
-                      className: 'flex w-full shrink-0 flex-col items-center gap-1',
-                      style: {
-                        background: block.color
-                          ? profileColorSoft(block.color, 22)
-                          : 'var(--chrome-action-hover)',
-                        border: block.color ? `1px solid ${block.color}` : undefined,
-                        borderRadius: 10,
-                        padding: '3px 1px 4px'
-                      },
-                      children: block.rows.map((row, index) => {
+                  // The members, drawn ONLY while the group is open — collapsing
+                  // is exactly "they expand to show the profile list of that
+                  // group" — and they sit inside the folder's own bubble, so the
+                  // membership is legible in the rail, which is where the user
+                  // actually groups profiles.
+                  ...(block.collapsed
+                    ? []
+                    : block.rows.map((row, index) => {
                   const rollup = dots?.[row.name] || null
 
                   // A wrapper only because the pour needs a node to animate: the
@@ -10156,11 +10158,11 @@ function ProfileRail({
                     },
                     `member-${row.name}`
                   )
-                      })
-                    },
-                    `rail-bubble-${block.id}`
-                  )
-                ])
+                      }))
+                ]
+              },
+              `bubble-${slot}`
+            )
           ]
         }),
         // The drag made visible: the face follows the pointer. `pointer-events-none`
