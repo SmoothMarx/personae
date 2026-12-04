@@ -560,7 +560,7 @@ const AVATAR_ROW_SIZE = 17
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.13.6'
+const BUILD = '2.13.7'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 14
@@ -9118,9 +9118,9 @@ function toggleBucketFold(bucket, inside) {
 }
 
 /** The dividers, in the order they are drawn. */
-const BUCKETS = ['unread', 'running', 'read']
+const BUCKETS = ['running', 'unread', 'read']
 const BUCKET_LABEL_KEY = { read: 'readSection', running: 'runningSection', unread: 'unreadSection' }
-const BUCKET_RANK = { unread: 0, running: 1, read: 2 }
+const BUCKET_RANK = { running: 0, unread: 1, read: 2 }
 
 /** One box's members, split into the SAME three dividers the list uses, in
  *  divider order and by activity inside each (The reviewer, 2026-11-11: "include the
@@ -10324,14 +10324,12 @@ function ProfileRail({
                 },
                 title: railTitle(`${block.name} (${block.count})`, rollup, t),
                 type: 'button',
-                ...(onEditGroup
-                  ? {
-                      onContextMenu: event => {
-                        event.preventDefault()
-                        onEditGroup(block)
-                      }
-                    }
-                  : {}),
+                // ALWAYS claimed, even without an editor: the browser's own
+                // image menu is never the right answer on a folder.
+                onContextMenu: event => {
+                  event.preventDefault()
+                  onEditGroup?.(block)
+                },
                 children: [
                   jsxs(
                     'span',
@@ -10380,6 +10378,16 @@ function ProfileRail({
                                   'img',
                                   {
                                     alt: '',
+                                    // The browser's own menu on an image is
+                                    // "Save image as…", and it was winning the
+                                    // right-click that opens the Edit folder modal
+                                    // (the user, 2026-12-04: "it gives a menu to save
+                                    // the image. it should open the modal").
+                                    // Swallowing it HERE is what makes the button's
+                                    // handler the only answer to a right-click.
+                                    draggable: false,
+                                    onContextMenu: event => event.preventDefault(),
+                                    onDragStart: event => event.preventDefault(),
                                     src: block.image,
                                     style: {
                                       display: 'block',

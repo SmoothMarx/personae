@@ -9664,8 +9664,8 @@ h.rest.byProfile = {}
       })
 
       return (
-        bucketed.map(i => i.session.id).join(',') === 'unread-oldest,run-mid,read-newest' &&
-        bucketed.map(i => i.bucket).join(',') === 'unread,running,read'
+        bucketed.map(i => i.session.id).join(',') === 'run-mid,unread-oldest,read-newest' &&
+        bucketed.map(i => i.bucket).join(',') === 'running,unread,read'
       )
     })(),
     'bucket order lost to activity order'
@@ -9744,9 +9744,9 @@ h.rest.byProfile = {}
       __internals.$sessionStates.set({})
 
       return (
-        order.join(',') === 'unread,running,read' &&
-        mk2.indexOf('>Unread<') > 0 &&
+        order.join(',') === 'running,unread,read' &&
         mk2.indexOf('>Running<') > 0 &&
+        mk2.indexOf('>Unread<') > 0 &&
         mk2.indexOf('>Read<') > 0
       )
     })(),
@@ -9966,7 +9966,7 @@ h.rest.byProfile = {}
   check(
     'a box splits into the same three buckets, in divider order',
     split.map(group => `${group.bucket}:${group.rows.map(r => r.id).join('|')}`).join(' ') ===
-      'unread:in-wait running:in-run read:in-read',
+      'running:in-run unread:in-wait read:in-read',
     split.map(group => `${group.bucket}:${group.rows.map(r => r.id).join('|')}`).join(' ')
   )
   check(
@@ -10002,8 +10002,8 @@ h.rest.byProfile = {}
   const inside = [...boxed.matchAll(/data-divider="([^"]+)" data-divider-in="([^"]*)"/g)]
 
   check(
-    'the box draws its members under Unread → Running → Read',
-    inside.map(m => m[1]).join(',') === 'unread,running,read' &&
+    'the box draws its members under Running → Unread → Read',
+    inside.map(m => m[1]).join(',') === 'running,unread,read' &&
       inside.every(m => m[2] === String(boxGroupId)),
     JSON.stringify(inside.map(m => [m[1], m[2]]))
   )
