@@ -226,6 +226,14 @@ it, and it holds what you put in it.
 object in both panes — file a profile here and it is filed in Bot Mode too. A folder has a
 **face of its own**: a name, a fill colour, a glyph from the codicon set, or a picture you
 upload (downscaled to a 128 px square on the way in, not a photo parked in your settings).
+Opening a folder unrolls its bubble downward out of the folder head and deals the
+profiles in; closing plays the same motion backwards, and the fold only happens once
+it has finished.
+
+**Unread** means the session has moved since you last opened it. The pane keeps that
+watermark itself (core's `last_read_at` is never written for a session opened from a
+pane), seeding each session at its first sight so history never shows up as a backlog.
+
 The editor keeps those as **one choice** — picture, glyph, or *No icon* — with the colour on
 its own row as the **background** behind whichever face is picked. So a picture you uploaded
 stays selectable after you have picked a colour, and *No icon* is how you ask for the folder

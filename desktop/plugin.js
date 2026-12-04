@@ -560,7 +560,7 @@ const AVATAR_ROW_SIZE = 17
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.13.4'
+const BUILD = '2.13.5'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 14
@@ -4308,6 +4308,10 @@ async function fetchRoster() {
   // seen, so a colour derived from the store would be a guess. What the pane does
   // know better than the store is WHO IS WAITING — `session.active_list` — and that
   // it paints itself, amber.
+  // First sight of a session is a READ, not a backlog (see seedSeen): the poll
+  // seeds whatever it can date before it asks any dot a question.
+  seedSeen(mapped.map(row => [row.sessionId, Number(row.lastActiveS || 0) * 1000]))
+
   try {
     const live = await liveSessionRows()
     const liveMap = liveStatusMap(live)
@@ -4318,10 +4322,18 @@ async function fetchRoster() {
       const newest = String(row.sessionId || '')
       const status = String(liveMap[newest] || '')
 
+      const newestMs = Number(row.lastActiveS || 0) * 1000
+      const seenAt = Number(seenSessions[newest] || 0)
+
       lights[row.name] = {
         newest,
         newestAt: Number(row.lastActiveS || 0),
         newestLive: status,
+        // A session that ran while he was not looking, and is not running now,
+        // is what makes a profile's light emerald. The watermark is the pane's
+        // own (`seedSeen`/`noteSeen`): core's `last_read_at` is never written for
+        // a session opened from here, so trusting it kept every dot neutral.
+        unread: !status && newestMs > 0 && newestMs > seenAt ? 1 : 0,
         // Only the newest session can be attributed to a profile without a store
         // read per profile, and that is the one a dot is about.
         waiting: status === 'waiting' ? newest : ''
@@ -7180,6 +7192,10 @@ async function listConversations(profile, limit = SESSIONS_FILL_CAP, { force = f
       !isBotChatSession(session)
   )
 
+  // The list's rows are the watermark's other half: a session the roster never
+  // names still has to be recorded as read the first time the pane sees it.
+  seedSeen(rows.map(session => [session?.id, sessionActivityMs(session)]))
+
   conversationsCache.set(key, { at: Date.now(), rows })
 
   return rows
@@ -8906,15 +8922,70 @@ function noteSeen(storedId, activeMs) {
   const id = String(storedId || '')
   const at = Number(activeMs) || 0
 
+  const base = $seen.get() || seenSessions
+
   if (!id || at <= 0) {
+    return base
+  }
+
+  if ((base[id] || 0) >= at) {
+    return base
+  }
+
+  const next = { ...base, [id]: at }
+  const entries = Object.entries(next)
+
+  if (entries.length > SEEN_MAX) {
+    entries.sort((a, b) => Number(a[1]) - Number(b[1]))
+
+    for (const [old] of entries.slice(0, entries.length - SEEN_MAX)) {
+      delete next[old]
+    }
+  }
+
+  seenSessions = next
+  $seen.set(next)
+  persist(SEEN_KEY, next)
+
+  return next
+}
+
+/** Record every session the pane has never seen as READ at its CURRENT activity,
+ *  in one write.
+ *
+ *  Without this, "never opened" would mean "unread", and the first draw of a busy
+ *  fleet would paint three hundred emerald rows: history is not a backlog. The
+ *  watermark is this pane's own (core's `last_read_at` is never written for a
+ *  session opened from here), so it seeds itself — work that lands AFTER the
+ *  moment the pane first saw the row is what turns it unread, which is exactly
+ *  the question "did anything happen while I was not looking".
+ *
+ *  Never overwrites: an existing entry is either a real open or an earlier seed.
+ */
+function seedSeen(pairs) {
+  // The ATOM is the source of truth, not the module variable beside it: the two
+  // are written together, but a store reset (or the harness) can move one without
+  // the other, and a watermark read from the stale copy would quietly stop
+  // clearing.
+  const next = { ...($seen.get() || seenSessions) }
+  let changed = false
+
+  for (const [rawId, rawAt] of pairs || []) {
+    const id = String(rawId || '')
+    const at = Number(rawAt) || 0
+
+    if (!id || at <= 0 || next[id] != null) {
+      continue
+    }
+
+    next[id] = at
+    changed = true
+  }
+
+  if (!changed) {
     return seenSessions
   }
 
-  if ((seenSessions[id] || 0) >= at) {
-    return seenSessions
-  }
-
-  const next = { ...seenSessions, [id]: at }
   const entries = Object.entries(next)
 
   if (entries.length > SEEN_MAX) {
@@ -8951,14 +9022,17 @@ function sessionBucket(state, { activeMs = 0, seenAt = 0 } = {}) {
     return 'unread'
   }
 
-  if (state !== 'unread') {
-    return 'read'
-  }
-
-  // Core says unread. The pane knows better when it watched him open the row:
-  // activity at or before the moment he opened it has been read. A turn that
-  // landed AFTER that moment is genuinely unread again.
-  return seenAt > 0 && activeMs > 0 && activeMs <= seenAt ? 'read' : 'unread'
+  // Nothing live, and core's `unread` is not projected by the door this list is
+  // drawn from — so the answer comes from the pane's own watermark, and it is
+  // one question: has this row MOVED since he last opened it? Without this
+  // branch every idle row was read by definition, which is why no session ever
+  // landed under Unread (the user, 2026-12-04: "I don't see sessions landing in the
+  // unread state").
+  //
+  // A row the pane has never recorded is READ, not unread: `seedSeen` records
+  // first sight at its current activity, and an unseeded row can only mean the
+  // seed has not run yet — lighting it would paint history as a backlog.
+  return seenAt > 0 && activeMs > seenAt ? 'unread' : 'read'
 }
 
 /** Which dividers the user has FOLDED, keyed `list:<bucket>` for the flat list
@@ -9418,6 +9492,14 @@ function ProfileChatEmpty({ sessionId }) {
 /** How wide one disc in the rail is. Small on purpose: the pane is 280px and
  *  the rail is chrome beside the list, not a second column of it. */
 const RAIL_FACE = 29 // 26 + 10% (the user, 2026-12-03: "pictures a bit bigger, like 10%")
+/** The rail's width, fixed rather than content-sized (the user, 2026-12-04: "widen
+ *  the vertical rail a bit. That should give equal padding for the bubble to the
+ *  profiles on both side, and prevent the session list from moving when the
+ *  scroll bar appears"). A column that grows when its scrollbar appears steals
+ *  width from the list beside it; `scrollbar-gutter: stable` plus this number
+ *  means the rail is the same width whether or not it overflows. It is the face
+ *  (29) plus room for a bubble's edge either side, and the scrollbar's gutter. */
+const RAIL_WIDTH = 58
 
 /** How long a disc must be HELD before it becomes draggable. Long enough that a
  *  click-then-nudge never re-orders the rail, short enough that a deliberate
@@ -9646,6 +9728,101 @@ function expandBubble(container, sectionIds) {
   }
 }
 
+/** The FOLD: the same motion as `expandBubble`, run backwards (the user, 2026-12-04:
+ *  "when closing, use the opening animation, but in reverse").
+ *
+ *  A collapse removes the members from the tree on the very next render, so
+ *  nothing would be left to animate. The collapse is therefore DEFERRED: the live
+ *  node is measured and shrunk while the document is still open, and only then is
+ *  `done` called, which is what actually folds the folder. Clicking again during
+ *  the motion is the caller's concern (`foldingRef`), not this function's. */
+function foldBubble(container, sectionId, done) {
+  const bubble = container?.querySelector?.(`[data-rail-folder-bubble="${String(sectionId)}"]`)
+  const finish = () => {
+    try {
+      done?.()
+    } catch {
+      /* a fold that cannot complete must still fold */
+    }
+  }
+
+  if (!bubble?.animate) {
+    finish()
+
+    return
+  }
+
+  const quiet = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches
+  const head = bubble.querySelector?.('[data-rail-group]')
+  const headHeight = head ? Math.round(head.getBoundingClientRect().height) : 0
+  const fullHeight = Math.round(bubble.getBoundingClientRect().height)
+
+  if (quiet || !fullHeight || fullHeight <= headHeight) {
+    finish()
+
+    return
+  }
+
+  const members = Array.from(bubble.querySelectorAll?.('[data-rail-member]') || [])
+  const count = members.length
+
+  // The cards go back into the deck last-in-first-out, which is the pour read
+  // backwards, down to the same resting pose.
+  members.forEach(node => {
+    const index = Number(node.getAttribute('data-rail-member-index')) || 0
+
+    node.animate?.(
+      [
+        { opacity: 1, transform: 'none', transformOrigin: '50% 0%' },
+        { opacity: 1, transform: 'translateY(-7px) scale(0.96) rotate(-1deg)', offset: 0.4, transformOrigin: '50% 0%' },
+        { opacity: 0, transform: 'translateY(-22px) scale(0.8) rotate(-6deg)', transformOrigin: '50% 0%' }
+      ],
+      {
+        delay: Math.min((count - 1 - index) * 36, 240),
+        duration: 300,
+        easing: 'cubic-bezier(.4, 0, .6, 1)',
+        fill: 'both'
+      }
+    )
+  })
+
+  const shrink = bubble.animate(
+    [
+      { height: `${fullHeight}px`, overflow: 'hidden' },
+      { height: `${headHeight}px`, overflow: 'hidden' }
+    ],
+    { duration: 340, easing: 'cubic-bezier(.4, 0, .6, 1)', fill: 'both' }
+  )
+
+  const settle = () => {
+    // Drop the fills BEFORE the fold renders: the bubble element survives the
+    // collapse (same key), and a lingering animation would pin it at head height.
+    try {
+      shrink.cancel?.()
+    } catch {
+      /* already gone */
+    }
+
+    for (const node of members) {
+      for (const animation of node.getAnimations?.() || []) {
+        try {
+          animation.cancel?.()
+        } catch {
+          /* already gone */
+        }
+      }
+    }
+
+    finish()
+  }
+
+  if (shrink?.finished?.then) {
+    shrink.finished.then(settle, settle)
+  } else {
+    settle()
+  }
+}
+
 function ProfileRail({
   blocks,
   dots,
@@ -9683,6 +9860,8 @@ function ProfileRail({
   const overRef = useRef(null)
   const draggedRef = useRef(false)
   const railRef = useRef(null)
+  // Which folder is mid-fold: a second click must not queue a second animation.
+  const foldingRef = useRef('')
   // Which folders are open, as one string: the effect below fires on the SET, not
   // on a render, so an unrelated redraw never replays the pour.
   const openGroups = (blocks || [])
@@ -9916,8 +10095,9 @@ function ProfileRail({
       // sessions list?"). `min-h-0` is what lets a flex child scroll at all;
       // `overscroll-contain` keeps a flick at its end from yanking the list.
       className:
-        'flex min-h-0 shrink-0 flex-col items-center gap-1 overflow-y-auto overscroll-contain px-1.5 py-1',
+        'flex min-h-0 shrink-0 flex-col items-center gap-2 overflow-y-auto overscroll-contain px-2 py-1',
       role: 'group',
+      style: { scrollbarGutter: 'stable', width: RAIL_WIDTH },
       children: [
         disc(
           '',
@@ -10025,7 +10205,7 @@ function ProfileRail({
                   // The make-way margin and the drag lift belong to the WHOLE
                   // bubble: a folder moves as one object.
                   marginTop: makeWay ? gapHalf : 0,
-                  padding: block.collapsed ? undefined : '3px 1px 4px',
+                  padding: block.collapsed ? undefined : '3px 0 4px',
                   transform: lift ? `translateY(-${gapHalf}px)` : undefined,
                   transition: 'margin-top 150ms ease-out, transform 150ms ease-out'
                 },
@@ -10054,6 +10234,23 @@ function ProfileRail({
                   // A press that became a drag is not a fold.
                   if (draggedRef.current) {
                     draggedRef.current = false
+
+                    return
+                  }
+
+                  // Closing plays the opening backwards, and the fold itself
+                  // waits for the motion (the user, 2026-12-04). A second click
+                  // while it plays is ignored — the folder is already going.
+                  if (!block.collapsed) {
+                    if (foldingRef.current) {
+                      return
+                    }
+
+                    foldingRef.current = String(block.id)
+                    foldBubble(railRef.current, block.id, () => {
+                      foldingRef.current = ''
+                      onToggleGroup?.(block.id)
+                    })
 
                     return
                   }
@@ -17552,6 +17749,7 @@ export const __internals = {
   loadArchivedRows,
   $opened,
   $seen,
+  seedSeen,
   $lastActive,
   $sessionStates,
   activityMsFor,
