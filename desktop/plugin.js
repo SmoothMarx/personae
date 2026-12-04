@@ -560,7 +560,7 @@ const AVATAR_ROW_SIZE = 17
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.13.9'
+const BUILD = '2.14.0'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 14
@@ -8369,6 +8369,36 @@ function SessionRow({
                         },
                         'unread'
                       ),
+                      // PIN — the Sessions tab's own verb, in the section Pedro
+                      // asked for (Pedro, 2026-12-04: "let's add the function
+                      // 'pin', available in the sessions tab, to the plug-in").
+                      // Over a selection it pins every target; when they are all
+                      // pinned already it unpins them, so one item is one toggle.
+                      jsx(
+                        ContextMenuItem,
+                        {
+                          onSelect: () => {
+                            const nowPinned = pinnedSet()
+                            const every = targets.every(entry => nowPinned.has(String(entry.session_id).toLowerCase()))
+
+                            setPinned(
+                              targets.map(entry => entry.session_id),
+                              !every
+                            )
+                          },
+                          children: menuGlyph(
+                            'pinned',
+                            targets.every(entry => pinnedSet().has(String(entry.session_id).toLowerCase()))
+                              ? multi
+                                ? `Unpin ${targets.length}`
+                                : 'Unpin'
+                              : multi
+                                ? `Pin ${targets.length}`
+                                : 'Pin'
+                          )
+                        },
+                        'pin'
+                      ),
                       // Renaming and branching consult ONE transcript: offered over
                       // a selection they would silently act on the clicked row.
                       multi
@@ -9203,9 +9233,16 @@ function seedSeen(pairs, watchingSince = lastPollAt) {
  *  A session WAITING on him (`needs-input`) is not running and is certainly not
  *  read, so it files under Unread — the bucket that means "look at me".
  */
-function sessionBucket(state, { activeMs = 0, seenAt = 0 } = {}) {
+function sessionBucket(state, { activeMs = 0, pinned = false, seenAt = 0 } = {}) {
   if (state === 'working') {
     return 'running'
+  }
+
+  // A PIN outranks the unread ledger: a pinned row stays in Pinned whether or not
+  // he has read it, and its own dot still says what it is. Running stays above it
+  // — a pin must never hide a turn in flight.
+  if (pinned) {
+    return 'pinned'
   }
 
   if (state === 'needs-input') {
@@ -9255,9 +9292,91 @@ function toggleBucketFold(bucket, inside) {
 }
 
 /** The dividers, in the order they are drawn. */
-const BUCKETS = ['running', 'unread', 'read']
-const BUCKET_LABEL_KEY = { read: 'readSection', running: 'runningSection', unread: 'unreadSection' }
-const BUCKET_RANK = { running: 0, unread: 1, read: 2 }
+// ── Pins ────────────────────────────────────────────────────────────────────
+// The Sessions tab's own pin, mirrored: `host.sessions.pin` writes the SAME store
+// the app's ⇧-click writes, so a pin set here is a pin in the sidebar too. There
+// is no read verb for pins in the plugin API, so the list is read from the store
+// the atom persists to — the bare key on a local connection, and one namespaced
+// key per remote connection (see `lib/connection-scoped.ts`). Every matching key
+// is unioned so a window that switched backends still sees its pins.
+const PIN_KEY = 'hermes.desktop.pinnedSessions'
+
+/** The durable (lineage-root) ids this window has pinned, lowercased. */
+function readPinnedIds() {
+  const pins = new Set()
+
+  try {
+    for (let index = 0; index < localStorage.length; index += 1) {
+      const key = localStorage.key(index)
+
+      if (!key || (key !== PIN_KEY && !key.startsWith(`${PIN_KEY}.`))) {
+        continue
+      }
+
+      const parsed = JSON.parse(localStorage.getItem(key) || '[]')
+
+      if (Array.isArray(parsed)) {
+        for (const id of parsed) {
+          if (typeof id === 'string' && id) {
+            pins.add(id.toLowerCase())
+          }
+        }
+      }
+    }
+  } catch {
+    // an unreadable store is an empty pin list, never a broken pane
+  }
+
+  return [...pins]
+}
+
+const $pinnedIds = atom([])
+
+/** The pin ids as a Set, for the bucketing. */
+const pinnedSet = () => new Set(($pinnedIds.get() || []).map(String))
+
+/** Pin or unpin `ids` through the app's own verb, and say so locally at once —
+ *  the store write is asynchronous, and a section that lags its click reads as a
+ *  bug. */
+function setPinned(ids, pinned) {
+  const next = pinnedSet()
+
+  for (const id of ids || []) {
+    const key = String(id || '').toLowerCase()
+
+    if (!key) {
+      continue
+    }
+
+    if (pinned) {
+      next.add(key)
+    } else {
+      next.delete(key)
+    }
+
+    try {
+      host.sessions?.pin?.(String(id), Boolean(pinned))
+    } catch {
+      // a host without the verb still gets the pane's own section
+    }
+  }
+
+  $pinnedIds.set([...next])
+}
+
+/** Divider order. PINNED sits under Running — a running session is motion the
+ *  user can watch, and pinning it would hide the fact that it is working — and
+ *  above Unread/Read, because the point of a pin is to stay at the top of the
+ *  list (Pedro, 2026-12-04: "it creates a new section that sits on top of the
+ *  sessions list, below the groups, and below running"). */
+const BUCKETS = ['running', 'pinned', 'unread', 'read']
+const BUCKET_LABEL_KEY = {
+  pinned: 'pinnedSection',
+  read: 'readSection',
+  running: 'runningSection',
+  unread: 'unreadSection'
+}
+const BUCKET_RANK = { running: 0, pinned: 1, unread: 2, read: 3 }
 
 /** One box's members, split into the SAME three dividers the list uses, in
  *  divider order and by activity inside each (The reviewer, 2026-11-11: "include the
@@ -9267,7 +9386,8 @@ const BUCKET_RANK = { running: 0, unread: 1, read: 2 }
  *  members by hand, but inside it the question is still "what needs my eyes".
  *  A bucket with no members draws nothing.
  */
-function bucketSessions(sessions, states, seen, focusedId) {
+function bucketSessions(sessions, states, seen, focusedId, pinnedIds) {
+  const pins = pinnedIds instanceof Set ? pinnedIds : new Set(Array.isArray(pinnedIds) ? pinnedIds : [])
   const list = Array.isArray(sessions) ? sessions : []
   const byActivity = (a, b) =>
     sessionActivityMs(b) - sessionActivityMs(a) ||
@@ -9277,7 +9397,7 @@ function bucketSessions(sessions, states, seen, focusedId) {
     const activeMs = sessionActivityMs(session)
     const seenAt = id && id === String(focusedId || '') ? activeMs : Number(seen?.[id]) || 0
 
-    return sessionBucket(stateForRow(session, states), { activeMs, seenAt })
+    return sessionBucket(stateForRow(session, states), { activeMs, pinned: pins.has(id), seenAt })
   }
 
   return BUCKETS.map(bucket => ({
@@ -9330,6 +9450,7 @@ function flatProfileItems({
   hidden,
   links,
   order,
+  pinnedIds,
   profile,
   released,
   revealed,
@@ -9340,6 +9461,7 @@ function flatProfileItems({
   seen,
   focusedId
 }) {
+  const pins = pinnedIds instanceof Set ? pinnedIds : new Set(Array.isArray(pinnedIds) ? pinnedIds : [])
   const bucketOf = session => {
     const id = String(session?.id || '')
     const activeMs = sessionActivityMs(session)
@@ -9347,7 +9469,7 @@ function flatProfileItems({
     // needed, and no window where it is both open and "unread".
     const seenAt = id && id === String(focusedId || '') ? activeMs : Number(seen?.[id]) || 0
 
-    return sessionBucket(stateForRow(session, states), { activeMs, seenAt })
+    return sessionBucket(stateForRow(session, states), { activeMs, pinned: pins.has(id), seenAt })
   }
   const list = Array.isArray(sessions) ? sessions : []
   // A child draws under its parent — the roster's own rule, so the two panes
@@ -9690,7 +9812,31 @@ const RAIL_FACE = 29 // 26 + 10% (Pedro, 2026-12-03: "pictures a bit bigger, lik
  *  width from the list beside it; `scrollbar-gutter: stable` plus this number
  *  means the rail is the same width whether or not it overflows. It is the face
  *  (29) plus room for a bubble's edge either side, and the scrollbar's gutter. */
-const RAIL_WIDTH = 66
+const RAIL_WIDTH = 72
+
+/** The rail folder's box, for BOTH states. The one rule it encodes: the
+ *  horizontal chrome — width, border, padding, margins — is identical open and
+ *  closed, so the face cannot move sideways when the bubble appears. Only what
+ *  is PAINTED (background, border colour) and the vertical gap change (Pedro,
+ *  2026-12-04: "The test would be what is the location of the folder icon when it
+ *  is closed, and what is the position when it is open"). */
+function railBubbleStyle({ collapsed, color, gapHalf = 8, lift = false, makeWay = false }) {
+  const open = !collapsed
+
+  return {
+    background: open && color ? profileColorSoft(color, 22) : undefined,
+    border: `1px solid ${open && color ? color : 'transparent'}`,
+    borderRadius: 10,
+    boxSizing: 'border-box',
+    gap: open ? 6 : 0,
+    // The vertical chrome is cancelled in BOTH states, so the gap between
+    // folders stays the rail's own and the head keeps its row.
+    marginTop: makeWay ? gapHalf : -BUBBLE_LIFT,
+    padding: '5px 6px 6px',
+    transform: lift ? `translateY(-${gapHalf}px)` : undefined,
+    transition: 'margin-top 150ms ease-out, transform 150ms ease-out'
+  }
+}
 /** How far an open bubble pulls itself up so its own border and top padding do
  *  not shift the folder head: 1px border + 3px padding. Read from the rail's
  *  geometry, not guessed at the call site. */
@@ -10391,30 +10537,15 @@ function ProfileRail({
               {
                 'data-rail-folder-bubble': block.collapsed ? undefined : String(block.id),
                 className: 'flex w-full shrink-0 flex-col items-center',
-                style: {
-                  background:
-                    !block.collapsed && block.color ? profileColorSoft(block.color, 22) : undefined,
-                  border:
-                    !block.collapsed && block.color ? `1px solid ${block.color}` : undefined,
-                  borderRadius: block.collapsed ? undefined : 10,
-                  // `border-box` so the height the open effect animates is the
-                  // height the user sees, padding included.
-                  boxSizing: 'border-box',
-                  gap: block.collapsed ? 0 : 6,
-                  // The make-way margin and the drag lift belong to the WHOLE
-                  // bubble: a folder moves as one object.
-                  //
-                  // A BUBBLE IS PADDING THE FOLDER DOES NOT HAVE. Its 1px border
-                  // and 3px top padding would push the head down the instant the
-                  // folder opens, so an open bubble pulls itself back up by
-                  // exactly that much: the face sits on the same pixel before and
-                  // after the fold (Pedro, 2026-12-04: "The folder should remain
-                  // in fixed position before and after it starts expanding").
-                  marginTop: makeWay ? gapHalf : block.collapsed ? 0 : -BUBBLE_LIFT,
-                  padding: block.collapsed ? undefined : '5px 4px 6px',
-                  transform: lift ? `translateY(-${gapHalf}px)` : undefined,
-                  transition: 'margin-top 150ms ease-out, transform 150ms ease-out'
-                },
+                // The make-way margin and the drag lift belong to the WHOLE
+                // bubble: a folder moves as one object (see railBubbleStyle).
+                style: railBubbleStyle({
+                  collapsed: block.collapsed,
+                  color: block.color,
+                  gapHalf,
+                  lift,
+                  makeWay
+                }),
                 children: [
                   jsx(
               'div',
@@ -10729,12 +10860,14 @@ function PersoList({
     }
   }, [focusedId])
   const profiles = Object.keys(byProfile || {}).sort()
+  const pins = useValue($pinnedIds)
   const items = flatSessionItems({
     byProfile,
     focusedId,
     groups: groupState,
     hidden: hiddenState,
     links,
+    pinnedIds: pins,
     profiles,
     released: releasedState,
     revealed: revealHidden,
@@ -10894,7 +11027,7 @@ function PersoList({
             : // The same three dividers, inside the box: a grouped session is
               // still unread, running or read, and a box is not a place to lose
               // that.
-              bucketSessions(block.sessions, states, seen, focusedId).flatMap(group => [
+              bucketSessions(block.sessions, states, seen, focusedId, pins).flatMap(group => [
                 jsx(
                   BucketDivider,
                   {
@@ -16211,6 +16344,22 @@ function MessengerPane() {
   const sessionOrderState = useValue($sessionOrder)
   const view = useValue($listView)
   const toasts = useValue($activityToasts)
+  // PINS are the app's store, not ours, and the plugin API has no read verb for
+  // them: the pane reads the same persisted key the sidebar's own atom writes, on
+  // mount, on every storage event (a second window's pin) and on a slow tick (a
+  // pin set in the sidebar of THIS window).
+  useEffect(() => {
+    const refresh = () => $pinnedIds.set(readPinnedIds())
+
+    refresh()
+    const timer = setInterval(refresh, 5000)
+    window.addEventListener('storage', refresh)
+
+    return () => {
+      clearInterval(timer)
+      window.removeEventListener('storage', refresh)
+    }
+  }, [])
   // Which profiles' last load threw — drawn as a note on their own row.
   const loadFailures = useValue($loadFailures) || []
   const failedProfiles = new Set(loadFailures.map(entry => String(entry?.name ?? entry)))
@@ -17784,6 +17933,7 @@ export default {
         loading: 'Loading…',
         readSection: 'Read',
         runningSection: 'Running',
+        pinnedSection: 'Pinned',
         sessionsLabel: 'sessions',
         unreadSection: 'Unread',
         showHiddenRows: count => `Show hidden (${count})`,
@@ -18250,6 +18400,12 @@ export const __internals = {
   nextSectionName,
   numberedName,
   sessionGroupMenuEntries,
+  BUCKETS,
+  BUCKET_RANK,
+  railBubbleStyle,
+  readPinnedIds,
+  setPinned,
+  $pinnedIds,
   mergeSearchHits,
   sessionMatches,
   $renamingGroup,

@@ -1512,7 +1512,7 @@ check(
     // every row having a glyph, not about every glyph being unique.
     return (
       drawn.join(' ') ===
-      'history mail edit repo-forked copy cloud-download eye-closed eye-closed archive archive trash'
+      'history mail pinned edit repo-forked copy cloud-download eye-closed eye-closed archive archive trash'
     )
   })(),
   (() => {
@@ -10662,13 +10662,78 @@ check(
     'a close is an instant jump again'
   )
   check(
+    'the folder sits on the SAME pixel closed and open — horizontal chrome never appears',
+    (() => {
+      const closed = __internals.railBubbleStyle({ collapsed: true, color: '#4f9d8a' })
+      const open = __internals.railBubbleStyle({ collapsed: false, color: '#4f9d8a' })
+      const horizontal = ['borderRadius', 'boxSizing', 'marginLeft', 'marginRight', 'marginTop', 'padding', 'width']
+
+      return (
+        horizontal.every(key => closed[key] === open[key]) &&
+        closed.padding === open.padding &&
+        // only the PAINT differs
+        closed.border.startsWith('1px solid ') &&
+        open.border.startsWith('1px solid ') &&
+        closed.background === undefined &&
+        open.background !== undefined
+      )
+    })(),
+    'the bubble adds horizontal chrome on open, so the face moves'
+  )
+  check(
+    'the sections run Running → Pinned → Unread → Read',
+    __internals.BUCKETS.join(',') === 'running,pinned,unread,read' &&
+      ['running', 'pinned', 'unread', 'read'].every(
+        (bucket, index) => __internals.BUCKET_RANK[bucket] === index
+      ),
+    JSON.stringify(__internals.BUCKETS)
+  )
+  check(
+    'a pin outranks unread but never running',
+    __internals.sessionBucket('working', { pinned: true }) === 'running' &&
+      __internals.sessionBucket('idle', { activeMs: 10, pinned: true, seenAt: 5 }) === 'pinned' &&
+      __internals.sessionBucket('needs-input', { pinned: true }) === 'pinned' &&
+      __internals.sessionBucket('idle', { activeMs: 10, seenAt: 5 }) === 'unread' &&
+      __internals.sessionBucket('idle', { activeMs: 5, seenAt: 5 }) === 'read',
+    'a pinned row files somewhere else'
+  )
+  check(
+    'pins are read from the app\u2019s own store, so a pin set here is a pin in the sidebar',
+    (() => {
+      const store = new Map([
+        ['hermes.desktop.pinnedSessions', JSON.stringify(['AbC', 'def'])],
+        ['hermes.desktop.pinnedSessions.remote.xyz', JSON.stringify(['ghi'])]
+      ])
+      const real = globalThis.localStorage
+
+      globalThis.localStorage = {
+        getItem: key => (store.has(key) ? store.get(key) : null),
+        key: index => [...store.keys()][index] ?? null,
+        get length() {
+          return store.size
+        }
+      }
+
+      let read = []
+
+      try {
+        read = __internals.readPinnedIds()
+      } finally {
+        globalThis.localStorage = real
+      }
+
+      return read.slice().sort().join(',') === 'abc,def,ghi'
+    })(),
+    'the pin list is not read from the store the app writes'
+  )
+
+  check(
     'an open bubble pulls itself up by its own border and padding, so the folder does not move',
     (() => {
       const shipped = readFileSync(new URL('./plugin.js', import.meta.url), 'utf8')
 
       return (
         shipped.includes('const BUBBLE_LIFT = 6') &&
-        shipped.includes('marginTop: makeWay ? gapHalf : block.collapsed ? 0 : -BUBBLE_LIFT') &&
         // and there is air above a folder for the bubble to grow into
         shipped.includes('flex-col items-center gap-3 overflow-y-auto')
       )
@@ -10694,7 +10759,7 @@ check(
       const shipped = readFileSync(new URL('./plugin.js', import.meta.url), 'utf8')
 
       return (
-        shipped.includes('const RAIL_WIDTH = 66') &&
+        shipped.includes('const RAIL_WIDTH = 72') &&
         shipped.includes("scrollbarGutter: 'stable'") &&
         // wider gutters between folders so an opening bubble has room
         shipped.includes('flex-col items-center gap-3 overflow-y-auto')
