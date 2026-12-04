@@ -10406,6 +10406,106 @@ check(
   )
 }
 
+// The FOLDER's face and body: an open folder is one object (a tint behind its
+// profiles), and a folder with no picture and no picked glyph wears up to four
+// of its members' faces instead of a generic folder icon.
+{
+  const before = __internals.$sections.get()
+  // An earlier block leaves the rail narrowed to one profile; a folder's faces
+  // are drawn from the rows the rail has NOT filtered away, so clear it here.
+  const beforeFilter = __internals.$persoProfile.get()
+  __internals.$persoProfile.set('')
+  // The bubble belongs to the SECTIONED view (the flat Perso list has no
+  // folders at all), and 'list' is what a fresh install opens on.
+  const beforeView = __internals.$paneView.get()
+  __internals.$paneView.set('roster')
+  const faces = markup => (markup.match(/data-collage-face/g) || []).length
+  const renderWith = overrides => {
+    __internals.$sections.set({
+      collapsed: [],
+      members: { zulu: 'sec-1', default: 'sec-1', ghost: 'sec-1' },
+      sections: [{ id: 'sec-1', name: 'Clients', ...overrides }]
+    })
+
+    return renderRoster()
+  }
+  // The folder FACE lives on the rail, and the rail is drawn in both views —
+  // but the roster body is the one that also carries the bubble, so each check
+  // asks the view it is about.
+  const renderRail = overrides => {
+    renderWith(overrides)
+
+    return render()
+  }
+
+  check(
+    'the collage never grows past four faces',
+    __internals.FOLDER_COLLAGE_MAX === 4 &&
+      __internals.folderCollageMembers([1, 2, 3, 4, 5]).length === 4 &&
+      __internals.folderCollageMembers(null).length === 0,
+    JSON.stringify(__internals.folderCollageMembers([1, 2, 3, 4, 5]))
+  )
+
+  const plain = renderWith({})
+  const railMarkup = renderRail({})
+  check(
+    'a folder with no picture and no glyph wears its members (up to four)',
+    railMarkup.includes('data-folder-collage="sec-1"') &&
+      // the harness roster draws one profile, so the face is one tile — the
+      // CEILING is proven separately, above
+      railMarkup.includes('data-folder-collage-count="1"') &&
+      faces(railMarkup) === 1,
+    `collage=${railMarkup.includes('data-folder-collage')} faces=${faces(railMarkup)}`
+  )
+  check(
+    'an open folder draws a bubble around the profiles inside it',
+    plain.includes('data-folder-bubble="sec-1"'),
+    plain.slice(plain.indexOf('data-folder-bubble') - 80, plain.indexOf('data-folder-bubble') + 80)
+  )
+  check(
+    'a picked glyph wins over the collage',
+    (() => {
+      const markup = renderRail({ icon: 'server' })
+
+      return !markup.includes('data-folder-collage') && !markup.includes('data-collage-face')
+    })(),
+    'a folder with a picked glyph still drew a collage'
+  )
+  check(
+    'a folder picture wins over the collage',
+    (() => {
+      const markup = renderRail({ image: 'data:image/png;base64,AAAA' })
+
+      return !markup.includes('data-folder-collage')
+    })(),
+    'a folder with a picture still drew a collage'
+  )
+
+  __internals.$sections.set({ collapsed: ['sec-1'], members: { zulu: 'sec-1' }, sections: [{ id: 'sec-1', name: 'Clients' }] })
+  const folded = renderRoster()
+  const foldedRail = render()
+  check(
+    'a folded folder draws no bubble and no member discs — its FACE still wears the members',
+    !folded.includes('data-folder-bubble="sec-1"') &&
+      !foldedRail.includes('data-rail-member') &&
+      foldedRail.includes('data-folder-collage="sec-1"'),
+    folded.slice(0, 300)
+  )
+
+  __internals.$sections.set({ collapsed: [], members: {}, sections: [{ id: 'sec-1', name: 'Empty' }] })
+  const empty = renderRoster()
+  const emptyRail = render()
+  check(
+    'an empty folder keeps the folder glyph — a collage of nothing is not a picture',
+    !emptyRail.includes('data-folder-collage') && empty.includes('data-folder-bubble="sec-1"'),
+    empty.slice(0, 300)
+  )
+
+  __internals.$sections.set(before)
+  __internals.$persoProfile.set(beforeFilter)
+  __internals.$paneView.set(beforeView)
+}
+
 // ── 2.8.0: the toolbar's shape, the dot, the empty boxes, the drag ──────────
 
 check(
@@ -11233,7 +11333,9 @@ check(
       block.icon === 'rocket' &&
       // picture first, then the picked colour, then the app's own grey
       shipped.includes('backgroundImage: block.image ? `url(${block.image})` : undefined') &&
-      shipped.includes("block.icon || (block.collapsed ? 'folder' : 'folder-opened')") &&
+      // picture, then a PICked glyph, then the folder's members, then the glyph
+      shipped.includes('jsx(FolderCollage, { block, size: RAIL_FACE }') &&
+      shipped.includes("block.collapsed ? 'folder' : 'folder-opened'") &&
       shipped.includes("'Edit folder…'")
     )
   })(),
