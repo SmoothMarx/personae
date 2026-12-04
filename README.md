@@ -627,3 +627,20 @@ same one, so the two panes can never disagree about who someone is.
 ---
 
 *© 2026 SmoothMarx · GPL-3.0-or-later — free to use, modify, and share. See [LICENSE](LICENSE).*
+
+## Pinned
+
+The Sessions tab's pin, mirrored: a row's Pin verb calls the app's own
+`host.sessions.pin`, so a pin set here is the same pin the sidebar shows. The
+pane reads the store that verb persists to (`hermes.desktop.pinnedSessions`,
+bare key for a local connection plus one namespaced key per remote connection)
+and draws a **Pinned** section between Running and Unread. Running wins over a
+pin: a turn in flight must never be hidden by one.
+
+## The folder does not move
+
+A folder's face sits on the same pixel closed and open. The bubble's horizontal
+chrome — width, border, padding, margins — is identical in both states (the
+border is transparent when folded); only the paint (background, border colour)
+and the vertical gap change. `railBubbleStyle` is the single expression of that,
+and the harness compares the two states key by key.
