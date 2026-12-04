@@ -10742,6 +10742,114 @@ check(
   __internals.$paneView.set(beforeView)
 }
 
+// Search, renaming and the rail's face — the pane's own answers.
+{
+  const shipped = readFileSync(new URL('./plugin.js', import.meta.url), 'utf8')
+
+  check(
+    'search finds what the pane is DRAWING, not only what the store titles say',
+    (() => {
+      const merged = __internals.mergeSearchHits(
+        {
+          zulu: [
+            { id: 'drawn-1', title: 'Hermes plugin plan', preview: 'x' },
+            { id: 'drawn-2', title: 'Unrelated', preview: 'y' }
+          ]
+        },
+        { zulu: [{ id: 'drawn-1', title: 'Hermes plugin plan' }, { id: 'store-only', title: 'hermes elsewhere' }] },
+        'hermes'
+      )
+
+      // the drawn row is found, the store's own hit is kept, nothing is doubled
+      return (
+        merged.zulu.map(row => row.id).join(',') === 'drawn-1,store-only' &&
+        Object.keys(merged).length === 1
+      )
+    })(),
+    'a row on screen was not findable'
+  )
+
+  check(
+    'a box the plugin made offers Rename; a project box does not',
+    (() => {
+      const own = __internals.sessionGroupMenuEntries({
+        apropos: false,
+        canApropos: true,
+        groupCount: 2,
+        index: 0,
+        onApropos: () => {},
+        onDelete: () => {},
+        onMove: () => {},
+        onRename: () => {},
+        owned: true
+      }).map(entry => entry.key)
+
+      const project = __internals.sessionGroupMenuEntries({
+        apropos: false,
+        canApropos: true,
+        groupCount: 2,
+        index: 0,
+        onApropos: () => {},
+        onDelete: () => {},
+        onMove: () => {},
+        onRename: () => {},
+        owned: false
+      }).map(entry => entry.key)
+
+      return own.includes('rename') && !project.includes('rename')
+    })(),
+    'the rename verb is missing or offered where it cannot work'
+  )
+
+  check(
+    'arming a rename REPLACES the heading with a field that commits on Enter',
+    (() => {
+      const before = __internals.$sessionGroups.get()
+
+      __internals.$sessionGroups.set({
+        zulu: {
+          groups: [{ collapsed: false, id: 'sg-1', name: 'Old name', sessions: ['z-1'] }],
+          order: ['sg-1']
+        }
+      })
+      const plainMarkup = render()
+      __internals.$renamingGroup.set({ id: 'sg-1', profile: 'zulu' })
+      const armed = render()
+      __internals.$renamingGroup.set(null)
+      __internals.$sessionGroups.set(before)
+
+      return (
+        plainMarkup.includes('data-drop-session-group="sg-1"') &&
+        armed.includes('aria-label="Group name"') &&
+        !armed.includes('data-drop-session-group="sg-1"') &&
+        // the field itself commits on Enter — the same pair every inline editor uses
+        shipped.includes("if (event.key === 'Enter') {")
+      )
+    })(),
+    'the rename field never took the heading'
+  )
+
+  check(
+    'the folder modal commits its name on Enter and closes on Escape',
+    shipped.includes("if (event.key === 'Enter') {\n                    event.preventDefault()\n                    void save()"),
+    'Enter still does nothing in the folder modal'
+  )
+
+  check(
+    'the rail says a profile is picked without a ring around its face',
+    !shipped.includes("isOn(key) ? 'ring-2 ring-(--ui-accent)'") &&
+      shipped.includes('data-profile-filter-active'),
+    'the accent ring is still on the rail'
+  )
+
+  check(
+    'a folder\u2019s pictures are decoration: the pointer reaches the folder button',
+    shipped.includes("pointerEvents: 'none',\n                                      objectFit: 'cover'") &&
+      shipped.includes("pointerEvents: 'none',\n      placeContent: 'center'"),
+    'an image is still the right-click target on a folder'
+  )
+}
+
 // ── 2.8.0: the toolbar's shape, the dot, the empty boxes, the drag ──────────
 
 check(

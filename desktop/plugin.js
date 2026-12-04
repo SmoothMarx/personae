@@ -560,7 +560,7 @@ const AVATAR_ROW_SIZE = 17
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.13.7'
+const BUILD = '2.13.8'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 14
@@ -4644,6 +4644,34 @@ function mergeBodyHits(byProfile, profile, results) {
 
 /** The app's own matching fields (`lib/session-search.ts`), minus the source
  *  vocabulary this pane doesn't render. */
+/** Search results, made to agree with what is ON SCREEN: the deep search reads the
+ *  stores and the archive, while the list is drawn from the listing — and a
+ *  session whose stored title is empty but whose row shows a title (or the other
+ *  way round) was unfindable by the name the user was reading. Every row the
+ *  pane already holds is matched too, so "I can see it, so I can find it".
+ *  Pure; `needle` arrives already lowercased. */
+function mergeSearchHits(byProfile, deepHits, needle) {
+  const needleText = String(needle || '').trim().toLowerCase()
+  const merged = { ...(deepHits || {}) }
+
+  if (!needleText) {
+    return merged
+  }
+
+  for (const [profile, rows] of Object.entries(byProfile || {})) {
+    const known = new Set((merged[profile] || []).map(row => String(row?.id || '')))
+    const extra = (Array.isArray(rows) ? rows : []).filter(
+      session => !known.has(String(session?.id || '')) && sessionMatches(session, needleText)
+    )
+
+    if (extra.length) {
+      merged[profile] = [...(merged[profile] || []), ...extra]
+    }
+  }
+
+  return merged
+}
+
 function sessionMatches(session, needle) {
   return [session?.id, session?._lineage_root_id, session?.title, session?.preview, session?.cwd, session?.git_branch].some(
     value => String(value || '').toLowerCase().includes(needle)
@@ -7427,6 +7455,9 @@ function FolderCollage({ block, size }) {
       gridTemplateColumns: `repeat(${columns}, ${side}px)`,
       height: size,
       overflow: 'hidden',
+      // A collage of pictures is still decoration on a button: the pointer goes
+      // through it, so a right-click reaches the folder (and only the folder).
+      pointerEvents: 'none',
       placeContent: 'center',
       width: size
     },
@@ -8561,9 +8592,13 @@ function sessionGroupMenuEntries({
   onApropos,
   onDelete,
   onMove,
+  onRename,
   owned
 }) {
   return [
+    // Naming a box the plugin made (Pedro, 2026-12-04). Absent on a project box,
+    // whose name belongs to the project.
+    ...(owned && onRename ? [{ key: 'rename', label: 'Rename\u2026', onSelect: () => onRename() }] : []),
     // 2.4.0: the box IS a desktop project, so the verbs that created, named or
     // deleted one are gone (Pedro, 2026-11-30: the groups are "mirrored from
     // the actual desktop, rather than creating different types of groups"). A
@@ -8677,6 +8712,11 @@ function GroupColorRow({ groupId, profile }) {
   })
 }
 
+/** Which session group's name is being edited: `{id, profile}` or null. Window
+ *  lifetime, like every other inline editor: a rename field left open across a
+ *  reload is noise, not a preference. */
+const $renamingGroup = atom(null)
+
 function SessionGroupHeading({
   block,
   dragging,
@@ -8711,9 +8751,34 @@ function SessionGroupHeading({
     onApropos: () => onApropos(block),
     onDelete: () => onDelete?.(block),
     onMove,
+    // Renaming is OURS to offer only on a box this plugin made (`sg-…`); a
+    // project box is named by the project, and offering a field that writes
+    // nowhere would be a lie (Pedro, 2026-12-04: "A group has the three dots.
+    // Add an option to rename that session group").
+    onRename: String(block.id || '').startsWith('sg-') ? () => $renamingGroup.set({ id: String(block.id), profile }) : undefined,
     // `sg-…` is what createSessionGroup mints; a project box carries a project id.
     owned: String(block.id || '').startsWith('sg-')
   })
+  const renaming = useValue($renamingGroup)
+
+  // The field REPLACES the heading while it is armed: the name is what is being
+  // edited, so it is where the user is looking.
+  if (renaming && String(renaming.id) === String(block.id) && String(renaming.profile) === String(profile)) {
+    return jsx(
+      NameField,
+      {
+        initial: block.name,
+        label: 'Group name',
+        onCancel: () => $renamingGroup.set(null),
+        onSubmit: name => {
+          renameSessionGroup(profile, block.id, name)
+          $renamingGroup.set(null)
+        },
+        submitLabel: 'Rename'
+      },
+      `rename-group-${block.id}`
+    )
+  }
   // The header IS the boxes' handle: left-click collapses it (the button),
   // right-click colours the group. Same wrapper-owns-the-trigger shape as
   // SessionRow, so the grip stays a sibling of the button, not a child of it.
@@ -10053,7 +10118,11 @@ function ProfileRail({
         'data-profile-filter-active': isOn(key) ? 'true' : 'false',
         className: cn(
           'flex shrink-0 flex-col items-center rounded-md px-0.5 py-0.5',
-          isOn(key) ? 'ring-2 ring-(--ui-accent)' : 'hover:bg-(--chrome-action-hover)',
+          // NO ring on the selected disc (Pedro, 2026-12-04: "I meant the accent
+          // ring in the vertical rail"). Picking a profile is already said by the
+          // list beside it — every row is that profile's — so the rail stays a
+          // column of faces and only hovers.
+          'hover:bg-(--chrome-action-hover)',
           held === railToken('profile', row?.name) && 'opacity-60',
           // The landing stripe: the same before/after grammar the rows use.
           over?.name === row?.name && 'bg-(--chrome-action-hover)'
@@ -10386,12 +10455,23 @@ function ProfileRail({
                                     // Swallowing it HERE is what makes the button's
                                     // handler the only answer to a right-click.
                                     draggable: false,
+                                    // The face is DECORATION. Every gesture
+                                    // belongs to the button behind it, including
+                                    // the right-click: an <img> under the pointer
+                                    // is what the app answers with its own image
+                                    // menu ("Save image as…"), however eagerly the
+                                    // button cancels the default.
                                     onContextMenu: event => event.preventDefault(),
                                     onDragStart: event => event.preventDefault(),
                                     src: block.image,
                                     style: {
                                       display: 'block',
                                       height: RAIL_FACE,
+                                      // DECORATION, never a target: with the
+                                      // pointer passing through it to the button,
+                                      // the app has no image under the cursor to
+                                      // offer a menu for.
+                                      pointerEvents: 'none',
                                       objectFit: 'cover',
                                       width: RAIL_FACE
                                     }
@@ -15545,7 +15625,19 @@ function EditProfileDialog({ onClose, open, queryClient, row }) {
               }),
               jsx(Input, {
                 onChange: event => setTitle(event?.target?.value ?? ''),
-                placeholder: 'Profile name',
+                // ENTER SAVES (Pedro, 2026-12-04: "when renaming an item … the
+                // enter key should confirm the entry"). Escape closes without
+                // saving, which is the same pair every inline field here uses.
+                onKeyDown: event => {
+                  if (event.key === 'Enter') {
+                    event.preventDefault()
+                    void save()
+                  } else if (event.key === 'Escape') {
+                    event.preventDefault()
+                    onClose?.()
+                  }
+                },
+                placeholder: 'Folder name',
                 value: title
               })
             ]
@@ -16131,7 +16223,13 @@ function MessengerPane() {
     staleTime: 30000,
     retry: false
   })
-  const hits = searching ? deep.data || {} : {}
+  // What the STORES answered. Merged with the drawn rows once those are known —
+  // the deep search reads `state.db` (and the archive), which is a different
+  // answer from the one the list was drawn from, and a session whose stored title
+  // is null while its row shows a title used to be invisible to search (Pedro,
+  // 2026-12-04: "I tried to search for the name of a session, but it never showed
+  // up").
+  const deepHits = deep.data || {}
 
   // Perso has no collapsed profile: the FLAT list IS every profile's session
   // list, so every profile is fetched — one query, keyed by the roster, polling
@@ -16157,6 +16255,8 @@ function MessengerPane() {
     retry: false
   })
   const byProfile = sessions.data || {}
+  // What is on screen is always findable (see mergeSearchHits).
+  const hits = searching ? mergeSearchHits(byProfile, deepHits, needle) : {}
   // Which profile the RAIL is narrowing the flat list to, resolved against the
   // profiles that exist RIGHT NOW: a filter parked on a profile that has been
   // deleted or hidden draws the whole list rather than an empty one nobody can
@@ -18071,6 +18171,8 @@ export const __internals = {
   nextSectionName,
   numberedName,
   sessionGroupMenuEntries,
+  mergeSearchHits,
+  $renamingGroup,
   clickSelect,
   rememberAproposGroup,
   rowsWithSessions,

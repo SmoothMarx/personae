@@ -99,6 +99,34 @@ There is nothing to build: the app executes `desktop/plugin.js` as it stands.
 
 ---
 
+## 🔐 Disclosure — what it reads and writes
+
+Every read and write below goes through the **desktop app's own request surface**; the pane
+holds no API client of its own, stores no key, and never sends anything off your machine.
+
+- **Reads, outside the plugin's own data.** Every local profile's record — its name, avatar,
+  colour and the grouping metadata stored with it (`profiles.list`) — and that profile's
+  sessions and project tree (so a session can be shown under the project it lives in); a
+  profile's **cron jobs** while the routines tile is open (one `cron.manage list` per roster
+  profile, re-read every 20 s); the **live screen** of the profile on show
+  (`display.status`, `display.thumbnail`, `display.observe`, then the app's own
+  `/api/display/ws` socket for the frames); and a profile's **newest conversation**, read as
+  its stored history, only when the roster cannot name a session for it, at most once a minute.
+- **Writes — on a click, never on a schedule.** Archive or delete a session (delete asks
+  first), create one (`+`, Apropos), rename one, move one to a project, close or resume one;
+  add, edit, enable, disable or delete a cron job; start, stop or install a profile's screen;
+  and write a profile's grouping metadata (`profiles.configure` — the same field the Bots tab
+  writes).
+- **Shell and background processes:** none. No subprocess, no child process, no timer that
+  outlives the window.
+- **Credentials:** none read, none stored — not `auth.json`, not a `.env`, not a keychain.
+- **Network:** no third-party calls and no telemetry. The only sockets go to the app it is
+  mounted in: its request surface, and its display socket for the live-screen preview.
+- **What it needs first:** Hermes Desktop. The Bots tab and the plugin's own optional backend
+  are both optional — the pane is fully usable without either.
+
+---
+
 ## 🧠 The story
 
 One agent, a dozen faces. Ada drafts. Scout books. Dobbs remembers the birthdays. You
