@@ -13,7 +13,7 @@ Right now, it is a plugin for the **Hermes Desktop** app.
 
 <h2><a href="https://github.com/SmoothMarx/personae-mobile">Personae is also available for Android!</a></h2>
 
-![The Personae tab in the Hermes Desktop app: the profile rail on the left with the default profile expanded into its sessions, and the Scheduled jobs pane on the right](assets/personae-pane.png)
+![The Personae tab in Hermes Desktop: the profile rail on the left, the Perso list of every profile's sessions under its Read header with one session selected and its status light, and that session's conversation open beside it](assets/personae-pane.png)
 
 ---
 
