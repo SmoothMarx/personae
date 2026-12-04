@@ -10667,7 +10667,7 @@ check(
       const shipped = readFileSync(new URL('./plugin.js', import.meta.url), 'utf8')
 
       return (
-        shipped.includes('const BUBBLE_LIFT = 4') &&
+        shipped.includes('const BUBBLE_LIFT = 6') &&
         shipped.includes('marginTop: makeWay ? gapHalf : block.collapsed ? 0 : -BUBBLE_LIFT') &&
         // and there is air above a folder for the bubble to grow into
         shipped.includes('flex-col items-center gap-3 overflow-y-auto')
@@ -10694,7 +10694,7 @@ check(
       const shipped = readFileSync(new URL('./plugin.js', import.meta.url), 'utf8')
 
       return (
-        shipped.includes('const RAIL_WIDTH = 58') &&
+        shipped.includes('const RAIL_WIDTH = 66') &&
         shipped.includes("scrollbarGutter: 'stable'") &&
         // wider gutters between folders so an opening bubble has room
         shipped.includes('flex-col items-center gap-3 overflow-y-auto')
@@ -10746,6 +10746,25 @@ check(
 {
   const shipped = readFileSync(new URL('./plugin.js', import.meta.url), 'utf8')
 
+  check(
+    'search uses the Sessions tab\u2019s own fields, source aliases included',
+    __internals.sessionMatches({ source: 'telegram', title: 'x' }, 'tg') &&
+      __internals.sessionMatches({ source: 'cli', title: 'y' }, 'terminal') &&
+      __internals.sessionMatches({ git_branch: 'feat/cool-thing', title: 'z' }, 'cool') &&
+      // a row with no title is findable by the line the row shows
+      __internals.sessionMatches({ preview: 'Fix desktop search', title: null }, 'desktop') &&
+      !__internals.sessionMatches({ title: 'nothing here' }, 'telegram'),
+    'the search predicate does not match the Sessions tab'
+  )
+  check(
+    'a rename field starts with the old name selected',
+    (() => {
+      const shipped = readFileSync(new URL('./plugin.js', import.meta.url), 'utf8')
+
+      return (shipped.match(/onFocus: event => event\.target\.select\(\)/g) || []).length >= 2
+    })(),
+    'a rename field opens with the caret at the end instead of the name selected'
+  )
   check(
     'search finds what the pane is DRAWING, not only what the store titles say',
     (() => {
