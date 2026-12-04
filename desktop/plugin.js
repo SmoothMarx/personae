@@ -560,7 +560,7 @@ const AVATAR_ROW_SIZE = 17
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.13.8'
+const BUILD = '2.13.9'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 14
@@ -4672,10 +4672,82 @@ function mergeSearchHits(byProfile, deepHits, needle) {
   return merged
 }
 
+/** What the Sessions tab's search calls a source: the same label and the same
+ *  aliases (`apps/desktop/src/lib/session-source.ts`), so "telegram" and "tg"
+ *  find the same rows here as they do there. */
+const SEARCH_SOURCE_LABELS = {
+  acp: 'ACP',
+  api_server: 'API',
+  bluebubbles: 'iMessage',
+  cli: 'CLI',
+  codex: 'Codex',
+  desktop: 'Desktop',
+  discord: 'Discord',
+  email: 'Email',
+  gateway: 'Gateway',
+  kanban: 'Kanban',
+  local: 'Local',
+  matrix: 'Matrix',
+  mattermost: 'Mattermost',
+  oneshot: 'One-shot',
+  photon: 'Photon',
+  qqbot: 'QQ',
+  signal: 'Signal',
+  slack: 'Slack',
+  sms: 'SMS',
+  telegram: 'Telegram',
+  tui: 'TUI',
+  webhook: 'Webhook',
+  weixin: 'WeChat',
+  whatsapp: 'WhatsApp',
+  yuanbao: 'Yuanbao'
+}
+
+const SEARCH_SOURCE_ALIASES = {
+  bluebubbles: ['apple messages', 'imessage'],
+  cli: ['terminal'],
+  desktop: ['app', 'gui'],
+  local: ['machine'],
+  photon: ['imessage', 'messages'],
+  qqbot: ['qq'],
+  telegram: ['tg'],
+  tui: ['terminal'],
+  weixin: ['wechat'],
+  whatsapp: ['wa']
+}
+
+/** The searchable text for one row: the SAME fields the Sessions tab matches
+ *  (Pedro, 2026-12-04: "search should be the same as the one used in the
+ *  Sessions tab") — id, lineage root, title, preview, workspace, branch, and the
+ *  source's label and aliases. The title falls back to the preview because a
+ *  stored session often has no title at all, and the row still shows something. */
+function searchableText(session) {
+  const source = String(session?.source || '').trim().toLowerCase()
+  const title = String(session?.title || '').trim()
+
+  return [
+    session?.id,
+    session?._lineage_root_id,
+    title,
+    // a row with no title is shown by its first line; searching for that line
+    // must work, or the name on screen is not a name the pane can find
+    title ? '' : session?.preview,
+    session?.preview,
+    session?.cwd,
+    session?.git_branch,
+    SEARCH_SOURCE_LABELS[source] || source,
+    ...(SEARCH_SOURCE_ALIASES[source] || [])
+  ]
+}
+
 function sessionMatches(session, needle) {
-  return [session?.id, session?._lineage_root_id, session?.title, session?.preview, session?.cwd, session?.git_branch].some(
-    value => String(value || '').toLowerCase().includes(needle)
-  )
+  const wanted = String(needle || '').trim().toLowerCase()
+
+  if (!wanted) {
+    return true
+  }
+
+  return searchableText(session).some(value => String(value || '').toLowerCase().includes(wanted))
 }
 
 function matchesActivity(row, filter, nowMs) {
@@ -9618,11 +9690,11 @@ const RAIL_FACE = 29 // 26 + 10% (Pedro, 2026-12-03: "pictures a bit bigger, lik
  *  width from the list beside it; `scrollbar-gutter: stable` plus this number
  *  means the rail is the same width whether or not it overflows. It is the face
  *  (29) plus room for a bubble's edge either side, and the scrollbar's gutter. */
-const RAIL_WIDTH = 58
+const RAIL_WIDTH = 66
 /** How far an open bubble pulls itself up so its own border and top padding do
  *  not shift the folder head: 1px border + 3px padding. Read from the rail's
  *  geometry, not guessed at the call site. */
-const BUBBLE_LIFT = 4
+const BUBBLE_LIFT = 6
 
 /** How long a disc must be HELD before it becomes draggable. Long enough that a
  *  click-then-nudge never re-orders the rail, short enough that a deliberate
@@ -10328,7 +10400,7 @@ function ProfileRail({
                   // `border-box` so the height the open effect animates is the
                   // height the user sees, padding included.
                   boxSizing: 'border-box',
-                  gap: block.collapsed ? 0 : 4,
+                  gap: block.collapsed ? 0 : 6,
                   // The make-way margin and the drag lift belong to the WHOLE
                   // bubble: a folder moves as one object.
                   //
@@ -10339,7 +10411,7 @@ function ProfileRail({
                   // after the fold (Pedro, 2026-12-04: "The folder should remain
                   // in fixed position before and after it starts expanding").
                   marginTop: makeWay ? gapHalf : block.collapsed ? 0 : -BUBBLE_LIFT,
-                  padding: block.collapsed ? undefined : '3px 0 4px',
+                  padding: block.collapsed ? undefined : '5px 4px 6px',
                   transform: lift ? `translateY(-${gapHalf}px)` : undefined,
                   transition: 'margin-top 150ms ease-out, transform 150ms ease-out'
                 },
@@ -12452,6 +12524,11 @@ function NameField({ initial, label, onCancel, onSubmit, submitLabel }) {
           autoFocus: true,
           className: 'min-w-0 flex-1 text-xs',
           onChange: event => setText(event.target.value),
+          // The old name arrives SELECTED, so typing replaces it and a click
+          // lands where the user pointed (Pedro, 2026-12-04: "the old name should
+          // be selected, so if the user starts typing something right away, it
+          // will replace the previous name").
+          onFocus: event => event.target.select(),
           onKeyDown: event => {
             if (event.key === 'Enter') {
               commit()
@@ -15625,6 +15702,8 @@ function EditProfileDialog({ onClose, open, queryClient, row }) {
               }),
               jsx(Input, {
                 onChange: event => setTitle(event?.target?.value ?? ''),
+                // The old name arrives SELECTED: typing replaces it.
+                onFocus: event => event.target.select(),
                 // ENTER SAVES (Pedro, 2026-12-04: "when renaming an item … the
                 // enter key should confirm the entry"). Escape closes without
                 // saving, which is the same pair every inline field here uses.
@@ -18172,6 +18251,7 @@ export const __internals = {
   numberedName,
   sessionGroupMenuEntries,
   mergeSearchHits,
+  sessionMatches,
   $renamingGroup,
   clickSelect,
   rememberAproposGroup,
