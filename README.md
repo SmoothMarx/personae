@@ -226,8 +226,12 @@ it, and it holds what you put in it.
 object in both panes — file a profile here and it is filed in Bot Mode too. A folder has a
 **face of its own**: a name, a fill colour, a glyph from the codicon set, or a picture you
 upload (downscaled to a 128 px square on the way in, not a photo parked in your settings).
+With none of those picked, the face wears **the profiles inside it** — up to four little
+pictures, so a folder looks like its contents instead of a generic icon.
 Right-click a folder in the rail, or use *Edit folder…* on a roster heading, and you get
-the same editor. An empty folder tells you how to fill it instead of looking broken;
+the same editor. **Opening a folder draws a bubble around the profiles that belong to it**,
+so membership is visible before you read a single name. An empty folder tells you how to
+fill it instead of looking broken;
 deleting one never deletes anything — its profiles fall back to Unassigned.
 
 **Session groups.** Right-click any session → **Group ▸ New session group** and the session

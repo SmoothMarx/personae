@@ -560,7 +560,7 @@ const AVATAR_ROW_SIZE = 17
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.12.39'
+const BUILD = '2.13.0'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 14
@@ -7311,6 +7311,70 @@ function toggleExpanded(profile) {
 
 /** Profile picture: the profile's asset when it has one, else a deterministic
  *  colour chip carrying its initial (the app's own `profileColor` hue). */
+/** How many faces a folder's fallback icon shows. Four is the 2x2 every file
+ *  manager uses; a fifth would be a smudge at 29px. */
+const FOLDER_COLLAGE_MAX = 4
+
+/** A folder with no picture and no picked glyph wears its MEMBERS on its face:
+ *  up to four profile pictures, so the icon answers "who is in here" before the
+ *  folder is opened (Pedro, 2026-12-04: "make the icon a small collection of the
+ *  profile pictures inside the folder (up to 4 profiles shown)").
+ *
+ *  Rows, not names: each tile draws the same `Avatar` a profile disc does, so a
+ *  picture, a picked colour and the initials chip all keep working. One member
+ *  IS the face; two split it; three leave the fourth tile empty rather than
+ *  reflowing into an L. An empty folder keeps the folder glyph — a collage of
+ *  nothing is not a picture. */
+/** The members a folder face draws: the first four, in the folder's own order.
+ *  Pure so the ceiling is testable without a render. */
+function folderCollageMembers(rows) {
+  return (Array.isArray(rows) ? rows : []).slice(0, FOLDER_COLLAGE_MAX)
+}
+
+function FolderCollage({ block, size }) {
+  const members = folderCollageMembers(block.rows)
+
+  if (!members.length) {
+    return null
+  }
+
+  const columns = members.length === 1 ? 1 : 2
+  const side = members.length === 1 ? size : Math.floor((size - 1) / 2)
+
+  return jsxs('span', {
+    'aria-hidden': 'true',
+    'data-folder-collage': String(block.id ?? ''),
+    'data-folder-collage-count': String(members.length),
+    style: {
+      borderRadius: AVATAR_RADIUS,
+      display: 'grid',
+      gap: 1,
+      gridTemplateColumns: `repeat(${columns}, ${side}px)`,
+      height: size,
+      overflow: 'hidden',
+      placeContent: 'center',
+      width: size
+    },
+    children: members.map((member, index) =>
+      jsx(
+        'span',
+        {
+          'data-collage-face': String(index),
+          style: {
+            borderRadius: members.length === 1 ? AVATAR_RADIUS : 3,
+            display: 'block',
+            height: side,
+            overflow: 'hidden',
+            width: side
+          },
+          children: jsx(Avatar, { row: member, size: side }, 'avatar')
+        },
+        `collage-${member.name}`
+      )
+    )
+  })
+}
+
 function Avatar({ row, size = AVATAR_SIZE }) {
   // A colour the user picked in the editor beats the name-hash chip: the chip
   // has to agree with the editor's own preview, and with the row fill below it.
@@ -9924,11 +9988,15 @@ function ProfileRail({
                             },
                             children: block.image
                               ? null
-                              : jsx(
-                                  Codicon,
-                                  { name: block.icon || (block.collapsed ? 'folder' : 'folder-opened') },
-                                  'glyph'
-                                )
+                              : block.icon
+                                ? jsx(Codicon, { name: block.icon }, 'glyph')
+                                : block.rows?.length
+                                  ? jsx(FolderCollage, { block, size: RAIL_FACE }, 'collage')
+                                  : jsx(
+                                      Codicon,
+                                      { name: block.collapsed ? 'folder' : 'folder-opened' },
+                                      'glyph'
+                                    )
                           },
                           'face'
                         ),
@@ -16087,7 +16155,25 @@ function MessengerPane() {
                   : null,
                 block.collapsed
                   ? null
-                  : block.rows.map(row =>
+                  : jsx(
+                      'div',
+                      {
+                        'data-folder-bubble': block.id ? String(block.id) : undefined,
+                        className: 'grid min-w-0 gap-0.5',
+                        style: {
+                          // An open folder is ONE object: a soft tint behind its
+                          // profiles so membership is legible before you read a
+                          // single name (Pedro, 2026-12-04). The unfiled bucket
+                          // gets no bubble — it is the absence of a folder.
+                          background: block.color
+                            ? profileColorSoft(block.color, 14)
+                            : block.id
+                              ? 'var(--chrome-action-hover)'
+                              : undefined,
+                          borderRadius: block.id ? 10 : undefined,
+                          padding: block.id ? '2px 3px 3px' : undefined
+                        },
+                        children: block.rows.map(row =>
                       jsx(
                         ProfileRow,
                         {
@@ -16180,6 +16266,9 @@ function MessengerPane() {
                         },
                         row.name
                       )
+                        )
+                      },
+                      `bubble-${block.id || 'all'}`
                     ),
                 !block.collapsed && !block.rows.length
                   ? jsx('div', {
@@ -17135,6 +17224,8 @@ export default {
  *  API: the app reads `default` and nothing else. */
 export const __internals = {
   // ── Perso: the flat list's decision layer ──
+  FOLDER_COLLAGE_MAX,
+  folderCollageMembers,
   $sections,
   toggleCollapsed,
   moveToSection,
