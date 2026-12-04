@@ -10563,11 +10563,25 @@ check(
 
   const open = renderFace({ face: 'collage' })
   check(
-    'the open folder\u2019s bubble wears the colour picked in the modal',
+    'the open folder\u2019s bubble wears the colour picked in the modal (roster body)',
     open.roster.includes('data-folder-bubble="sec-1"') &&
       open.roster.includes('color-mix') &&
       open.roster.includes(SWATCH),
     open.roster.slice(Math.max(0, open.roster.indexOf('data-folder-bubble') - 40), open.roster.indexOf('data-folder-bubble') + 220)
+  )
+  check(
+    '…and the RAIL draws the same bubble — the place profiles are actually grouped',
+    open.rail.includes('data-rail-folder-bubble="sec-1"') &&
+      open.rail.includes('color-mix') &&
+      open.rail.includes(SWATCH),
+    open.rail.slice(Math.max(0, open.rail.indexOf('data-rail-folder-bubble') - 60), open.rail.indexOf('data-rail-folder-bubble') + 260)
+  )
+
+  const pictureFace = renderFace({ face: 'image', image: 'data:image/webp;base64,AAAA' })
+  check(
+    'a picture face is drawn as an <img> the box can size, never a CSS background',
+    /<img[^>]+object-fit:cover/.test(pictureFace.rail) && !pictureFace.rail.includes('data-folder-collage'),
+    pictureFace.rail.slice(Math.max(0, pictureFace.rail.indexOf('<img') - 80), pictureFace.rail.indexOf('<img') + 240)
   )
 
   __internals.$sections.set(before)
@@ -11400,9 +11414,10 @@ check(
       block.name === 'X' &&
       block.color === SWATCH_A &&
       block.icon === 'rocket' &&
-      // the picture only when the folder's FACE is the picture; the colour is
-      // the background under whatever face is picked
-      shipped.includes("face === 'image' && block.image ? `url(${block.image})` : undefined") &&
+      // the picture only when the folder's FACE is the picture, drawn as an
+      // <img> the box sizes; the colour is the backdrop under every face
+      shipped.includes("face === 'image' && block.image") &&
+      shipped.includes('objectFit: \'cover\'') &&
       // picture, then a PICked glyph, then the folder's members, then the glyph
       shipped.includes('jsx(FolderCollage, { block, size: RAIL_FACE }') &&
       shipped.includes("block.collapsed ? 'folder' : 'folder-opened'") &&
@@ -11456,8 +11471,9 @@ check(
       // offsets are negative, which is what makes it a crop rather than a fit
       shipped.includes('const ratio = Math.max(side / image.width, side / image.height)') &&
       shipped.includes('Math.round((side - width) / 2)') &&
-      // and the two surfaces that draw it are filled too
-      (shipped.match(/backgroundSize: 'cover'/g) || []).length >= 3
+      // and every surface that draws it sizes the box itself (an <img> with
+      // object-fit), so a stored picture cannot come back letterboxed
+      (shipped.match(/objectFit: 'cover'/g) || []).length >= 3
     )
   })(),
   'the picture would be letterboxed, leaving bands inside the icon'
