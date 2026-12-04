@@ -38,6 +38,24 @@ done
 # unedited to the next import).
 find "$DEST/__pycache__" -name '*.pyc' -delete 2>/dev/null || true
 
+# ── EVERY PROFILE, not just the root ─────────────────────────────────────────
+# The plugin API is mounted once per profile home, and a profile whose copy is
+# older than the root one SHADOWS it: profile-f kept a November copy and answered
+# an empty conversation list while its store held a 247-message session (the user,
+# 2026-12-04: "bill burr is still not working, even after a restart"). Copying to
+# every profile is what keeps one answer, whichever home the request lands in.
+for prof_plugins in "$HOME"/.hermes/profiles/*/plugins/personae; do
+  [ -d "$prof_plugins" ] || continue
+  pydir="$prof_plugins/dashboard"
+  [ -d "$pydir" ] || continue
+  for f in "$SRC"/dashboard/*.py; do
+    base="$(basename "$f")"
+    cmp -s "$f" "$pydir/$base" || cp "$f" "$pydir/$base"
+  done
+  find "$pydir/__pycache__" -name '*.pyc' -delete 2>/dev/null || true
+  printf '%-20s synced     %s\n' "$(basename "$(dirname "$prof_plugins")")" "$pydir"
+done
+
 echo
 echo "restart the dashboard so the router re-imports (kills live agent sessions):"
 echo "  systemctl --user restart hermes-serve"

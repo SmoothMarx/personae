@@ -560,7 +560,7 @@ const AVATAR_ROW_SIZE = 17
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.14.0'
+const BUILD = '2.14.1'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 14
@@ -9233,7 +9233,7 @@ function seedSeen(pairs, watchingSince = lastPollAt) {
  *  A session WAITING on him (`needs-input`) is not running and is certainly not
  *  read, so it files under Unread — the bucket that means "look at me".
  */
-function sessionBucket(state, { activeMs = 0, pinned = false, seenAt = 0 } = {}) {
+function sessionBucket(state, { activeMs = 0, held = false, pinned = false, seenAt = 0 } = {}) {
   if (state === 'working') {
     return 'running'
   }
@@ -9243,6 +9243,17 @@ function sessionBucket(state, { activeMs = 0, pinned = false, seenAt = 0 } = {})
   // — a pin must never hide a turn in flight.
   if (pinned) {
     return 'pinned'
+  }
+
+  // HELD IN UNREAD WHILE HE IS READING IT. Opening a row writes the read
+  // watermark, and filing on that watermark moved the row out from under his
+  // pointer the instant he clicked it (the user, 2026-12-04: "when the user selects a
+  // session inside the 'unread' section, don't remove it from that section yet …
+  // otherwise, the moment the user clicks on the session, it disappears from
+  // view"). The pane holds the row it just opened until he leaves it — then it
+  // files on the watermark like every other row.
+  if (held) {
+    return 'unread'
   }
 
   if (state === 'needs-input') {
@@ -9266,6 +9277,11 @@ function sessionBucket(state, { activeMs = 0, pinned = false, seenAt = 0 } = {})
 /** Which dividers the user has FOLDED, keyed `list:<bucket>` for the flat list
  *  and `group:<groupId>:<bucket>` inside a box. Device-local: a fold is about
  *  this window, like the rail's filter. */
+/** The session the user is READING that was in Unread when he opened it. It stays
+ *  under Unread until he leaves it — the read watermark is written on open, and
+ *  filing on it instantly was teleporting rows out of view mid-click. */
+const $unreadHold = atom([])
+
 const $bucketFolds = atom({})
 const BUCKET_FOLDS_KEY = 'personae-bucket-folds-v1'
 
@@ -9386,8 +9402,9 @@ const BUCKET_RANK = { running: 0, pinned: 1, unread: 2, read: 3 }
  *  members by hand, but inside it the question is still "what needs my eyes".
  *  A bucket with no members draws nothing.
  */
-function bucketSessions(sessions, states, seen, focusedId, pinnedIds) {
+function bucketSessions(sessions, states, seen, focusedId, pinnedIds, heldIds) {
   const pins = pinnedIds instanceof Set ? pinnedIds : new Set(Array.isArray(pinnedIds) ? pinnedIds : [])
+  const holds = heldIds instanceof Set ? heldIds : new Set(Array.isArray(heldIds) ? heldIds : [])
   const list = Array.isArray(sessions) ? sessions : []
   const byActivity = (a, b) =>
     sessionActivityMs(b) - sessionActivityMs(a) ||
@@ -9397,7 +9414,12 @@ function bucketSessions(sessions, states, seen, focusedId, pinnedIds) {
     const activeMs = sessionActivityMs(session)
     const seenAt = id && id === String(focusedId || '') ? activeMs : Number(seen?.[id]) || 0
 
-    return sessionBucket(stateForRow(session, states), { activeMs, pinned: pins.has(id), seenAt })
+    return sessionBucket(stateForRow(session, states), {
+      activeMs,
+      held: holds.has(id),
+      pinned: pins.has(id),
+      seenAt
+    })
   }
 
   return BUCKETS.map(bucket => ({
@@ -9447,6 +9469,7 @@ let lastActiveById = {}
  *   - everything ungrouped is strictly by activity (the caller sorts the lot). */
 function flatProfileItems({
   groups,
+  heldIds,
   hidden,
   links,
   order,
@@ -9462,6 +9485,7 @@ function flatProfileItems({
   focusedId
 }) {
   const pins = pinnedIds instanceof Set ? pinnedIds : new Set(Array.isArray(pinnedIds) ? pinnedIds : [])
+  const holds = heldIds instanceof Set ? heldIds : new Set(Array.isArray(heldIds) ? heldIds : [])
   const bucketOf = session => {
     const id = String(session?.id || '')
     const activeMs = sessionActivityMs(session)
@@ -9469,7 +9493,12 @@ function flatProfileItems({
     // needed, and no window where it is both open and "unread".
     const seenAt = id && id === String(focusedId || '') ? activeMs : Number(seen?.[id]) || 0
 
-    return sessionBucket(stateForRow(session, states), { activeMs, pinned: pins.has(id), seenAt })
+    return sessionBucket(stateForRow(session, states), {
+      activeMs,
+      held: holds.has(id),
+      pinned: pins.has(id),
+      seenAt
+    })
   }
   const list = Array.isArray(sessions) ? sessions : []
   // A child draws under its parent — the roster's own rule, so the two panes
@@ -9547,8 +9576,10 @@ function flatSessionItems({
   byProfile,
   focusedId,
   groups,
+  heldIds,
   hidden,
   links,
+  pinnedIds,
   profiles,
   released,
   revealed,
@@ -9562,8 +9593,10 @@ function flatSessionItems({
     items.push(
       ...flatProfileItems({
         groups,
+        heldIds,
         hidden: hidden?.[String(profile)],
         links,
+        pinnedIds,
         profile,
         released: released?.[String(profile)],
         revealed: Boolean(revealed),
@@ -10852,6 +10885,35 @@ function PersoList({
   // app's own answer to "viewed": the session open in front of him stops being
   // unread the moment it gets there, and a response that lands afterwards makes it
   // unread again on the next poll.
+  // HELD IN UNREAD. Decided on the FRAME THE FOCUS ARRIVES, before the effect
+  // below writes the watermark — and keyed on the focus alone, so a poll cannot
+  // recompute it against the watermark it just moved (that would teleport the row
+  // out of Unread five seconds after the click instead of on the next one).
+  useEffect(() => {
+    const id = String(focusedId || '')
+
+    if (!id) {
+      $unreadHold.set([])
+
+      return
+    }
+
+    let activeMs = Number(lastActiveById?.[id] || 0)
+
+    for (const rows of Object.values(byProfile || {})) {
+      const row = (rows || []).find(candidate => String(candidate?.id) === id)
+
+      if (row) {
+        activeMs = sessionActivityMs(row)
+        break
+      }
+    }
+
+    const seenAt = Number((($seen.get() || seenSessions) || {})[id] || 0)
+
+    // It was in Unread when he clicked it, so it stays there until he leaves.
+    $unreadHold.set(activeMs > 0 && seenAt > 0 && activeMs > seenAt ? [id] : [])
+  }, [focusedId])
   useEffect(() => {
     const id = String(focusedId || '')
 
@@ -10861,10 +10923,12 @@ function PersoList({
   }, [focusedId])
   const profiles = Object.keys(byProfile || {}).sort()
   const pins = useValue($pinnedIds)
+  const holds = useValue($unreadHold)
   const items = flatSessionItems({
     byProfile,
     focusedId,
     groups: groupState,
+    heldIds: holds,
     hidden: hiddenState,
     links,
     pinnedIds: pins,
@@ -11027,7 +11091,7 @@ function PersoList({
             : // The same three dividers, inside the box: a grouped session is
               // still unread, running or read, and a box is not a place to lose
               // that.
-              bucketSessions(block.sessions, states, seen, focusedId, pins).flatMap(group => [
+              bucketSessions(block.sessions, states, seen, focusedId, pins, holds).flatMap(group => [
                 jsx(
                   BucketDivider,
                   {
@@ -18400,8 +18464,10 @@ export const __internals = {
   nextSectionName,
   numberedName,
   sessionGroupMenuEntries,
+  flatSessionItems,
   BUCKETS,
   BUCKET_RANK,
+  $unreadHold,
   railBubbleStyle,
   readPinnedIds,
   setPinned,
