@@ -560,7 +560,7 @@ const AVATAR_ROW_SIZE = 17
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.13.3'
+const BUILD = '2.13.4'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 14
@@ -9603,6 +9603,49 @@ function pourOutMembers(container, sectionIds) {
   }
 }
 
+/** The BUBBLE unrolls out of the folder when it opens (Pedro, 2026-12-04: "make
+ *  the bubble slide out of the folder, or in other words, expand down").
+ *
+ *  Its height is animated from the folder head's own height to the height it
+ *  wants, clipped while it moves, so the members are revealed as the container
+ *  grows instead of the layout jumping. There is no delay, so the fill mode can
+ *  stay `none`: the last frame IS the natural height, and the element returns to
+ *  plain CSS the moment the animation ends. */
+function expandBubble(container, sectionIds) {
+  const bubbles = container?.querySelectorAll?.('[data-rail-folder-bubble]')
+
+  if (!bubbles?.length) {
+    return
+  }
+
+  const quiet = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches
+  const wanted = new Set(sectionIds.map(String))
+
+  for (const bubble of bubbles) {
+    if (!wanted.has(String(bubble.getAttribute('data-rail-folder-bubble')))) {
+      continue
+    }
+
+    // Measured BEFORE anything moves: the members are already in the tree at
+    // their final size, they are only transparent.
+    const head = bubble.querySelector?.('[data-rail-group]')
+    const headHeight = head ? Math.round(head.getBoundingClientRect().height) : 0
+    const fullHeight = Math.round(bubble.getBoundingClientRect().height)
+
+    if (quiet || !fullHeight || fullHeight <= headHeight) {
+      continue
+    }
+
+    bubble.animate?.(
+      [
+        { height: `${headHeight}px`, overflow: 'hidden' },
+        { height: `${fullHeight}px`, overflow: 'hidden' }
+      ],
+      { duration: 380, easing: 'cubic-bezier(.32, .72, .3, 1)', fill: 'none' }
+    )
+  }
+}
+
 function ProfileRail({
   blocks,
   dots,
@@ -9663,6 +9706,9 @@ function ProfileRail({
     }
 
     if (opened.length) {
+      // The container first, then the cards: the bubble unrolls and the profiles
+      // pour into the space it is making.
+      expandBubble(railRef.current, opened)
       pourOutMembers(railRef.current, opened)
     }
   }, [openKey])
@@ -9972,6 +10018,9 @@ function ProfileRail({
                   border:
                     !block.collapsed && block.color ? `1px solid ${block.color}` : undefined,
                   borderRadius: block.collapsed ? undefined : 10,
+                  // `border-box` so the height the open effect animates is the
+                  // height the user sees, padding included.
+                  boxSizing: 'border-box',
                   gap: block.collapsed ? 0 : 4,
                   // The make-way margin and the drag lift belong to the WHOLE
                   // bubble: a folder moves as one object.
