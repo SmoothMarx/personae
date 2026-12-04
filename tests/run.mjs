@@ -10542,9 +10542,9 @@ check(
 
   // SWATCH_A is declared further down the file; read the palette directly.
   const SWATCH = __internals.PROFILE_SWATCHES[0]
-  const renderFace = overrides => {
+  const renderFace = (overrides, collapsed = []) => {
     __internals.$sections.set({
-      collapsed: [],
+      collapsed,
       members: { zulu: 'sec-1' },
       sections: [{ color: SWATCH, id: 'sec-1', name: 'Clients', ...overrides }]
     })
@@ -10575,6 +10575,21 @@ check(
       open.rail.includes('color-mix') &&
       open.rail.includes(SWATCH),
     open.rail.slice(Math.max(0, open.rail.indexOf('data-rail-folder-bubble') - 60), open.rail.indexOf('data-rail-folder-bubble') + 260)
+  )
+  // The folder itself is INSIDE its bubble, above the members: one object, not
+  // a tinted list hanging under a loose icon.
+  check(
+    'the bubble wraps the folder head as well as its members',
+    open.rail.indexOf('data-rail-folder-bubble') <
+      open.rail.indexOf('data-rail-group="sec-1"') &&
+      open.rail.indexOf('data-rail-group="sec-1"') < open.rail.indexOf('data-rail-member'),
+    `bubble=${open.rail.indexOf('data-rail-folder-bubble')} group=${open.rail.indexOf('data-rail-group="sec-1"')} member=${open.rail.indexOf('data-rail-member')}`
+  )
+  check(
+    'a folded folder is a plain disc — no bubble, and its own head still there',
+    renderFace({ face: 'collage' }, ['sec-1']).rail.includes('data-rail-group="sec-1"') &&
+      !renderFace({ face: 'collage' }, ['sec-1']).rail.includes('data-rail-folder-bubble'),
+    'a folded folder drew a bubble'
   )
 
   const pictureFace = renderFace({ face: 'image', image: 'data:image/webp;base64,AAAA' })
