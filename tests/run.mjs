@@ -9144,21 +9144,46 @@ h.rest.byProfile = {}
       'the bucket rule changed shape'
     )
     check(
-      'seeding records first sight and never overwrites what he actually opened',
+      'seeding records first sight at the moment the app was last watching',
       (() => {
         __internals.$seen.set({ opened: 9000 })
+        const seeded = __internals.seedSeen(
+          [
+            // finished while the app was CLOSED: activity is newer than the stamp
+            ['closed-run', 5000],
+            // already there when the pane went away
+            ['old-row', 3000],
+            // a row he had actually opened
+            ['opened', 1000]
+          ],
+          4000
+        )
 
         return (
-          __internals.seedSeen([
-            ['fresh', 4000],
-            ['opened', 1000]
-          ])['fresh'] === 4000 &&
-          __internals.$seen.get().opened === 9000 &&
+          seeded['closed-run'] === 4000 &&
+          seeded['old-row'] === 3000 &&
+          seeded.opened === 9000 &&
           // a second seed of a known id changes nothing
-          __internals.seedSeen([['fresh', 9999]])['fresh'] === 4000
+          __internals.seedSeen([['closed-run', 9999]], 9999)['closed-run'] === 4000
         )
       })(),
       'the seed either missed a row or overwrote an open'
+    )
+    check(
+      'a run that finished while the app was closed is UNREAD; an older row is not',
+      __internals.sessionBucket(undefined, { activeMs: 5000, seenAt: 4000 }) === 'unread' &&
+        __internals.sessionBucket(undefined, { activeMs: 3000, seenAt: 4000 }) === 'read',
+      'the closed-run case does not reach Unread'
+    )
+    check(
+      'nothing watched yet means nothing is seeded: history is not a backlog',
+      (() => {
+        __internals.$seen.set({})
+        const seeded = __internals.seedSeen([['ancient', 5000]], 0)
+
+        return seeded.ancient === undefined && __internals.sessionBucket(undefined, { activeMs: 5000, seenAt: 0 }) === 'read'
+      })(),
+      'a first run seeded history'
     )
     check(
       'the watermark records the moment, and never moves backwards',
@@ -10637,6 +10662,33 @@ check(
     'a close is an instant jump again'
   )
   check(
+    'an open bubble pulls itself up by its own border and padding, so the folder does not move',
+    (() => {
+      const shipped = readFileSync(new URL('./plugin.js', import.meta.url), 'utf8')
+
+      return (
+        shipped.includes('const BUBBLE_LIFT = 4') &&
+        shipped.includes('marginTop: makeWay ? gapHalf : block.collapsed ? 0 : -BUBBLE_LIFT') &&
+        // and there is air above a folder for the bubble to grow into
+        shipped.includes('flex-col items-center gap-3 overflow-y-auto')
+      )
+    })(),
+    'the folder still drops when it opens'
+  )
+  check(
+    'focus is reading: the pane marks the on-screen session seen, and its dot cannot be unread',
+    (() => {
+      const shipped = readFileSync(new URL('./plugin.js', import.meta.url), 'utf8')
+
+      return (
+        shipped.includes('noteSeen(id, Date.now())') &&
+        shipped.includes("const onScreen = Boolean(newest) && newest === String(focusedNow || '')") &&
+        shipped.includes('unread: !status && !onScreen &&')
+      )
+    })(),
+    'a session on screen can still be unread'
+  )
+  check(
     'the rail is a fixed width with a reserved scrollbar gutter',
     (() => {
       const shipped = readFileSync(new URL('./plugin.js', import.meta.url), 'utf8')
@@ -10645,7 +10697,7 @@ check(
         shipped.includes('const RAIL_WIDTH = 58') &&
         shipped.includes("scrollbarGutter: 'stable'") &&
         // wider gutters between folders so an opening bubble has room
-        shipped.includes('flex-col items-center gap-2 overflow-y-auto')
+        shipped.includes('flex-col items-center gap-3 overflow-y-auto')
       )
     })(),
     'the rail still resizes when it scrolls'

@@ -560,7 +560,7 @@ const AVATAR_ROW_SIZE = 17
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.13.5'
+const BUILD = '2.13.6'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 14
@@ -1353,6 +1353,10 @@ function loadPrefs() {
     $expanded.set(expandedProfiles)
     seenSessions = normalizeSeen(store?.get?.(SEEN_KEY, {}))
     $seen.set(seenSessions)
+    // …and when the pane was last watching, so a run that happened while the app
+    // was closed is still unread when it comes back.
+    lastPollAt = Number(store?.get?.(LAST_POLL_KEY, 0)) || 0
+    lastPollWritten = lastPollAt
     openedSessions = normalizeSeen(store?.get?.(OPENED_KEY, {}))
     $opened.set(openedSessions)
   } catch {
@@ -4285,6 +4289,7 @@ async function orphanHead(name) {
 }
 
 async function fetchRoster() {
+  const focusedNow = host.state.focusedStoredSessionId?.get?.() || ''
   const res = await host.request('profiles.list', { include_sessions: true })
   const rows = Array.isArray(res?.profiles) ? res.profiles : []
   const mapped = rows.map(toRow).filter(row => !row.hidden).sort(compareRows)
@@ -4308,9 +4313,15 @@ async function fetchRoster() {
   // seen, so a colour derived from the store would be a guess. What the pane does
   // know better than the store is WHO IS WAITING — `session.active_list` — and that
   // it paints itself, amber.
-  // First sight of a session is a READ, not a backlog (see seedSeen): the poll
-  // seeds whatever it can date before it asks any dot a question.
-  seedSeen(mapped.map(row => [row.sessionId, Number(row.lastActiveS || 0) * 1000]))
+  // First sight of a session is a READ, not a backlog (see seedSeen). Seeded at
+  // the moment the app was last watching, then the stamp moves to now — a session
+  // that finishes between two polls is therefore unread on the next one.
+  const watchingSince = notePoll()
+
+  seedSeen(
+    mapped.map(row => [row.sessionId, Number(row.lastActiveS || 0) * 1000]),
+    watchingSince
+  )
 
   try {
     const live = await liveSessionRows()
@@ -4323,7 +4334,10 @@ async function fetchRoster() {
       const status = String(liveMap[newest] || '')
 
       const newestMs = Number(row.lastActiveS || 0) * 1000
-      const seenAt = Number(seenSessions[newest] || 0)
+      const seenAt = Number(($seen.get() || seenSessions)[newest] || 0)
+      // The session on screen is being read as the poll runs: it is never unread
+      // while it is open in front of him.
+      const onScreen = Boolean(newest) && newest === String(focusedNow || '')
 
       lights[row.name] = {
         newest,
@@ -4333,7 +4347,7 @@ async function fetchRoster() {
         // is what makes a profile's light emerald. The watermark is the pane's
         // own (`seedSeen`/`noteSeen`): core's `last_read_at` is never written for
         // a session opened from here, so trusting it kept every dot neutral.
-        unread: !status && newestMs > 0 && newestMs > seenAt ? 1 : 0,
+        unread: !status && !onScreen && newestMs > 0 && newestMs > seenAt ? 1 : 0,
         // Only the newest session can be attributed to a profile without a store
         // read per profile, and that is the one a dot is about.
         waiting: status === 'waiting' ? newest : ''
@@ -8950,6 +8964,34 @@ function noteSeen(storedId, activeMs) {
   return next
 }
 
+/** When this pane last looked at the fleet. Persisted (throttled) with the roster
+ *  poll and read back at load.
+ *
+ *  It is what makes "finished while the app was closed" still unread: a session's
+ *  activity is compared against the last moment anybody was watching, not against
+ *  a watermark the pane wrote the instant it first saw the row. A session that ran
+ *  while the app was shut has activity NEWER than this stamp, so it is unread the
+ *  moment the app comes back (Pedro, 2026-12-04: "unread should mean when a session
+ *  has finished running, but the user hasn't viewed the latest response yet").
+ */
+const LAST_POLL_KEY = 'personae-last-poll-v1'
+let lastPollAt = 0
+let lastPollWritten = 0
+
+function notePoll() {
+  const now = Date.now()
+  const watchingSince = lastPollAt
+
+  lastPollAt = now
+
+  if (now - lastPollWritten >= 20000) {
+    lastPollWritten = now
+    persist(LAST_POLL_KEY, now)
+  }
+
+  return watchingSince
+}
+
 /** Record every session the pane has never seen as READ at its CURRENT activity,
  *  in one write.
  *
@@ -8962,12 +9004,13 @@ function noteSeen(storedId, activeMs) {
  *
  *  Never overwrites: an existing entry is either a real open or an earlier seed.
  */
-function seedSeen(pairs) {
+function seedSeen(pairs, watchingSince = lastPollAt) {
   // The ATOM is the source of truth, not the module variable beside it: the two
   // are written together, but a store reset (or the harness) can move one without
   // the other, and a watermark read from the stale copy would quietly stop
   // clearing.
   const next = { ...($seen.get() || seenSessions) }
+  const watching = Number(watchingSince) || 0
   let changed = false
 
   for (const [rawId, rawAt] of pairs || []) {
@@ -8978,7 +9021,18 @@ function seedSeen(pairs) {
       continue
     }
 
-    next[id] = at
+    // Seeded at the moment the app was last OPEN, not at the row's activity: work
+    // that landed after that moment is unread, work that was already there when
+    // the pane went away is not. Nothing has ever watched (first run): seed
+    // nothing, so history stays read instead of arriving as three hundred
+    // emerald rows.
+    const seedAt = watching > 0 ? Math.min(watching, at) : 0
+
+    if (seedAt <= 0) {
+      continue
+    }
+
+    next[id] = seedAt
     changed = true
   }
 
@@ -9500,6 +9554,10 @@ const RAIL_FACE = 29 // 26 + 10% (Pedro, 2026-12-03: "pictures a bit bigger, lik
  *  means the rail is the same width whether or not it overflows. It is the face
  *  (29) plus room for a bubble's edge either side, and the scrollbar's gutter. */
 const RAIL_WIDTH = 58
+/** How far an open bubble pulls itself up so its own border and top padding do
+ *  not shift the folder head: 1px border + 3px padding. Read from the rail's
+ *  geometry, not guessed at the call site. */
+const BUBBLE_LIFT = 4
 
 /** How long a disc must be HELD before it becomes draggable. Long enough that a
  *  click-then-nudge never re-orders the rail, short enough that a deliberate
@@ -10095,7 +10153,7 @@ function ProfileRail({
       // sessions list?"). `min-h-0` is what lets a flex child scroll at all;
       // `overscroll-contain` keeps a flick at its end from yanking the list.
       className:
-        'flex min-h-0 shrink-0 flex-col items-center gap-2 overflow-y-auto overscroll-contain px-2 py-1',
+        'flex min-h-0 shrink-0 flex-col items-center gap-3 overflow-y-auto overscroll-contain px-2 py-2',
       role: 'group',
       style: { scrollbarGutter: 'stable', width: RAIL_WIDTH },
       children: [
@@ -10204,7 +10262,14 @@ function ProfileRail({
                   gap: block.collapsed ? 0 : 4,
                   // The make-way margin and the drag lift belong to the WHOLE
                   // bubble: a folder moves as one object.
-                  marginTop: makeWay ? gapHalf : 0,
+                  //
+                  // A BUBBLE IS PADDING THE FOLDER DOES NOT HAVE. Its 1px border
+                  // and 3px top padding would push the head down the instant the
+                  // folder opens, so an open bubble pulls itself back up by
+                  // exactly that much: the face sits on the same pixel before and
+                  // after the fold (Pedro, 2026-12-04: "The folder should remain
+                  // in fixed position before and after it starts expanding").
+                  marginTop: makeWay ? gapHalf : block.collapsed ? 0 : -BUBBLE_LIFT,
                   padding: block.collapsed ? undefined : '3px 0 4px',
                   transform: lift ? `translateY(-${gapHalf}px)` : undefined,
                   transition: 'margin-top 150ms ease-out, transform 150ms ease-out'
@@ -10491,6 +10556,18 @@ function PersoList({
   // two facts that turn core's stale `unread` into an honest Read.
   const seen = useValue($seen)
   const focusedId = useValue(host.state.focusedStoredSessionId)
+  // HAVING IT ON SCREEN IS READING IT (Pedro, 2026-12-04: unread means "finished
+  // running, but the user hasn't viewed the latest response yet"). Focus is the
+  // app's own answer to "viewed": the session open in front of him stops being
+  // unread the moment it gets there, and a response that lands afterwards makes it
+  // unread again on the next poll.
+  useEffect(() => {
+    const id = String(focusedId || '')
+
+    if (id) {
+      noteSeen(id, Date.now())
+    }
+  }, [focusedId])
   const profiles = Object.keys(byProfile || {}).sort()
   const items = flatSessionItems({
     byProfile,
