@@ -10506,6 +10506,75 @@ check(
   __internals.$paneView.set(beforeView)
 }
 
+// The folder FACE is one choice (picture / glyph / the members) with the colour
+// BEHIND it, and the open folder's bubble wears that colour.
+{
+  const before = __internals.$sections.get()
+  const beforeFilter = __internals.$persoProfile.get()
+  const beforeView = __internals.$paneView.get()
+  __internals.$persoProfile.set('')
+  __internals.$paneView.set('roster')
+
+  const FACE = __internals.folderFace
+  check(
+    'a folder with no stored face derives one: picture, then glyph, then the members',
+    FACE({ id: 'a', image: 'data:image/png;base64,AA', icon: 'rocket' }) === 'image' &&
+      FACE({ id: 'b', icon: 'rocket' }) === 'icon' &&
+      FACE({ id: 'c' }) === 'collage',
+    JSON.stringify([
+      FACE({ id: 'a', image: 'data:image/png;base64,AA', icon: 'rocket' }),
+      FACE({ id: 'b', icon: 'rocket' }),
+      FACE({ id: 'c' })
+    ])
+  )
+  check(
+    'the stored face wins — a glyph beats a picture that is still stored underneath',
+    FACE({ face: 'icon', icon: 'rocket', image: 'data:image/png;base64,AA' }) === 'icon' &&
+      FACE({ face: 'image', icon: 'rocket', image: 'data:image/png;base64,AA' }) === 'image' &&
+      FACE({ face: 'collage', icon: 'rocket', image: 'data:image/png;base64,AA' }) === 'collage',
+    'a stored face did not win over the derivation'
+  )
+  check(
+    'a face whose bytes are gone falls back instead of painting an empty square',
+    FACE({ face: 'image' }) === 'collage' && FACE({ face: 'icon' }) === 'collage',
+    JSON.stringify([FACE({ face: 'image' }), FACE({ face: 'icon' })])
+  )
+
+  // SWATCH_A is declared further down the file; read the palette directly.
+  const SWATCH = __internals.PROFILE_SWATCHES[0]
+  const renderFace = overrides => {
+    __internals.$sections.set({
+      collapsed: [],
+      members: { zulu: 'sec-1' },
+      sections: [{ color: SWATCH, id: 'sec-1', name: 'Clients', ...overrides }]
+    })
+
+    const roster = renderRoster()
+
+    return { rail: render(), roster }
+  }
+
+  const glyphFace = renderFace({ face: 'icon', icon: 'server' })
+  check(
+    'a folder wearing a glyph draws the glyph and no collage, even with a picture stored',
+    !glyphFace.rail.includes('data-folder-collage') && glyphFace.rail.includes('codicon'),
+    `collage=${glyphFace.rail.includes('data-folder-collage')}`
+  )
+
+  const open = renderFace({ face: 'collage' })
+  check(
+    'the open folder\u2019s bubble wears the colour picked in the modal',
+    open.roster.includes('data-folder-bubble="sec-1"') &&
+      open.roster.includes('color-mix') &&
+      open.roster.includes(SWATCH),
+    open.roster.slice(Math.max(0, open.roster.indexOf('data-folder-bubble') - 40), open.roster.indexOf('data-folder-bubble') + 220)
+  )
+
+  __internals.$sections.set(before)
+  __internals.$persoProfile.set(beforeFilter)
+  __internals.$paneView.set(beforeView)
+}
+
 // ── 2.8.0: the toolbar's shape, the dot, the empty boxes, the drag ──────────
 
 check(
@@ -11331,8 +11400,9 @@ check(
       block.name === 'X' &&
       block.color === SWATCH_A &&
       block.icon === 'rocket' &&
-      // picture first, then the picked colour, then the app's own grey
-      shipped.includes('backgroundImage: block.image ? `url(${block.image})` : undefined') &&
+      // the picture only when the folder's FACE is the picture; the colour is
+      // the background under whatever face is picked
+      shipped.includes("face === 'image' && block.image ? `url(${block.image})` : undefined") &&
       // picture, then a PICked glyph, then the folder's members, then the glyph
       shipped.includes('jsx(FolderCollage, { block, size: RAIL_FACE }') &&
       shipped.includes("block.collapsed ? 'folder' : 'folder-opened'") &&

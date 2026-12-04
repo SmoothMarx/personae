@@ -560,7 +560,7 @@ const AVATAR_ROW_SIZE = 17
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.13.0'
+const BUILD = '2.13.1'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 14
@@ -3304,9 +3304,11 @@ function normalizeSections(raw) {
     const color = PROFILE_SWATCHES.includes(String(entry?.color || '')) ? String(entry.color) : ''
     const icon = FOLDER_ICONS.includes(String(entry?.icon || '')) ? String(entry.icon) : ''
     const image = /^data:image\//.test(String(entry?.image || '')) ? String(entry.image) : ''
+    const face = FOLDER_FACES.includes(String(entry?.face || '')) ? String(entry.face) : ''
 
     sections.push({
       ...(color ? { color } : {}),
+      ...(face ? { face } : {}),
       ...(icon ? { icon } : {}),
       ...(image ? { image } : {}),
       id,
@@ -3726,6 +3728,16 @@ function updateSection(id, patch) {
       next.image = image
     } else {
       delete next.image
+    }
+  }
+
+  if (patch && 'face' in patch) {
+    const face = FOLDER_FACES.includes(String(patch.face || '')) ? String(patch.face) : ''
+
+    if (face) {
+      next.face = face
+    } else {
+      delete next.face
     }
   }
 
@@ -7315,6 +7327,39 @@ function toggleExpanded(profile) {
  *  manager uses; a fifth would be a smudge at 29px. */
 const FOLDER_COLLAGE_MAX = 4
 
+/** The three things a folder can wear, as ONE choice (Pedro, 2026-12-04: "only
+ *  the image and icons are on the same level"). The colour is NOT a face — it is
+ *  the background behind whichever face is picked, which is why it lives on its
+ *  own row and survives every face change. */
+const FOLDER_FACES = ['image', 'icon', 'collage']
+
+/** Which face a folder wears. `face` is stored since 2.13.1; a document from
+ *  before it derives one (picture, then glyph, then the members), so nothing has
+ *  to be migrated and an old folder keeps looking the way it did. A stored face
+ *  whose bytes are gone falls back to the derivation — the store is user-editable
+ *  and a face with nothing behind it paints an empty square. */
+function folderFace(block) {
+  const stored = FOLDER_FACES.includes(String(block?.face || '')) ? String(block.face) : ''
+
+  if (stored === 'image' && block?.image) {
+    return 'image'
+  }
+
+  if (stored === 'icon' && block?.icon) {
+    return 'icon'
+  }
+
+  if (stored === 'collage' || stored) {
+    return 'collage'
+  }
+
+  if (block?.image) {
+    return 'image'
+  }
+
+  return block?.icon ? 'icon' : 'collage'
+}
+
 /** A folder with no picture and no picked glyph wears its MEMBERS on its face:
  *  up to four profile pictures, so the icon answers "who is in here" before the
  *  folder is opened (Pedro, 2026-12-04: "make the icon a small collection of the
@@ -9462,6 +9507,7 @@ function railBlocks({ collapsed, filed, order, rows, sections }) {
       rows: lists.get(id) || [],
       // the folder's FACE travels with the block (see the edit dialog)
       ...(section.color ? { color: String(section.color) } : {}),
+      ...(section.face ? { face: String(section.face) } : {}),
       ...(section.icon ? { icon: String(section.icon) } : {}),
       ...(section.image ? { image: String(section.image) } : {})
     })
@@ -9902,6 +9948,8 @@ function ProfileRail({
           const makeWay = Boolean(held) && String(gapBeforeName || '') === slot
           const lift = Boolean(held) && String(liftName || '') === slot
           const rollup = folderRollup(block.rows, dots)
+          // Picture, glyph or the members — ONE choice, with the colour behind it.
+          const face = folderFace(block)
 
           return [
             // A GROUP HEAD: click folds it, and only the head does — a disc's click
@@ -9978,17 +10026,21 @@ function ProfileRail({
                               // fallback filled too. The picked colour stays behind
                               // it for the one path that has no canvas at all.
                               background: block.color || 'var(--chrome-action-hover)',
-                              backgroundImage: block.image ? `url(${block.image})` : undefined,
+                              backgroundImage:
+                                face === 'image' && block.image ? `url(${block.image})` : undefined,
                               backgroundPosition: 'center',
                               backgroundRepeat: 'no-repeat',
                               backgroundSize: 'cover',
-                              color: block.color && !block.image ? '#fff' : undefined,
+                              // The colour is the BACKGROUND, so a glyph on it has to
+                              // be legible: white on a picked swatch, and never over
+                              // a picture.
+                              color: block.color && face !== 'image' ? '#fff' : undefined,
                               height: RAIL_FACE,
                               width: RAIL_FACE
                             },
-                            children: block.image
+                            children: face === 'image' && block.image
                               ? null
-                              : block.icon
+                              : face === 'icon' && block.icon
                                 ? jsx(Codicon, { name: block.icon }, 'glyph')
                                 : block.rows?.length
                                   ? jsx(FolderCollage, { block, size: RAIL_FACE }, 'collage')
@@ -15211,8 +15263,12 @@ function EditProfileDialog({ onClose, open, queryClient, row }) {
  *  pane's own preferences document (`messenger-sections-v1`), not in a gateway
  *  asset store, so a phone photo would sit in the user's settings at 3MB a shot.
  *  128px webp is under ~15KB and is all a 34px rail face can show anyway. */
-async function readFolderPicture(file, size = 128) {
-  const raw = await readAsDataUrl(file)
+async function shrinkFolderPicture(source, size = 128) {
+  // A File from the picker OR the data URL already in the document: every path
+  // into the store goes through this canvas, which is what makes "all uploaded
+  // images are resized every time" true for a re-picked file, a legacy photo and
+  // a hand-edited document alike.
+  const raw = typeof source === 'string' ? source : await readAsDataUrl(source)
 
   try {
     const image = await new Promise((resolve, reject) => {
@@ -15251,12 +15307,21 @@ async function readFolderPicture(file, size = 128) {
   }
 }
 
+function readFolderPicture(file, size = 128) {
+  return shrinkFolderPicture(file, size)
+}
+
 function EditFolderDialog({ onClose, open, section }) {
   const target = section || null
   const [title, setTitle] = useState('')
   const [color, setColor] = useState(null)
   const [icon, setIcon] = useState('')
   const [image, setImage] = useState(null)
+  // Which face the folder wears: 'image', 'icon' or 'collage'. ONE choice across
+  // the picture and the glyph grid (Pedro, 2026-12-04: "only the image and icons
+  // are on the same level"), which is also what lets an uploaded picture be
+  // re-selected after a colour was picked instead of being silently replaced.
+  const [face, setFace] = useState('collage')
   const [note, setNote] = useState('')
   const fileRef = useRef(null)
   // Seeded on every OPEN edge, during render — the same rule the profile editor
@@ -15272,6 +15337,7 @@ function EditFolderDialog({ onClose, open, section }) {
       setColor(target.color || null)
       setIcon(String(target.icon || ''))
       setImage(target.image || null)
+      setFace(folderFace(target))
       setNote('')
     }
   }
@@ -15280,14 +15346,27 @@ function EditFolderDialog({ onClose, open, section }) {
     return null
   }
 
-  const save = () => {
+  const save = async () => {
     if (!String(title).trim()) {
       setNote('A folder needs a name')
 
       return
     }
 
-    updateSection(target.id, { color, icon, image, name: title })
+    // EVERY save re-shrinks the picture, not just the one that uploaded it: a
+    // document written before this canvas existed (or by hand) must not outlive
+    // one edit. A failure keeps the bytes the user already has.
+    let stored = image
+
+    if (face === 'image' && image) {
+      try {
+        stored = await shrinkFolderPicture(image)
+      } catch {
+        stored = image
+      }
+    }
+
+    updateSection(target.id, { color, face, icon, image: stored, name: title })
     onClose?.()
   }
 
@@ -15300,9 +15379,18 @@ function EditFolderDialog({ onClose, open, section }) {
 
     try {
       setImage(await readFolderPicture(file))
+      // Picking the face is the point of choosing a file: the picture becomes
+      // the folder's face without a second click.
+      setFace('image')
       setNote('')
     } catch (error) {
       setNote(String(error?.message || error || 'Could not read that file'))
+    } finally {
+      // A file input does not fire `change` twice for the same file, so re-adding
+      // the picture you already have (or the one you just cleared) did nothing.
+      if (event?.target) {
+        event.target.value = ''
+      }
     }
   }
 
@@ -15328,12 +15416,13 @@ function EditFolderDialog({ onClose, open, section }) {
                   // The SAME rule the rail draws, so what the dialog shows is
                   // what the folder will look like (filled, colour behind).
                   background: color || 'var(--chrome-action-hover)',
-                  backgroundImage: image ? `url(${image})` : undefined,
+                  // The SAME face rule the rail draws.
+                  backgroundImage: face === 'image' && image ? `url(${image})` : undefined,
                   backgroundPosition: 'center',
                   backgroundRepeat: 'no-repeat',
                   backgroundSize: 'cover',
                   borderRadius: AVATAR_RADIUS,
-                  color: color && !image ? '#fff' : 'var(--ui-text-secondary)',
+                  color: color && face !== 'image' ? '#fff' : 'var(--ui-text-secondary)',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
@@ -15341,7 +15430,12 @@ function EditFolderDialog({ onClose, open, section }) {
                   marginRight: 8,
                   width: 40
                 },
-                children: image ? null : jsx(Codicon, { name: icon || 'folder' }, 'glyph')
+                children:
+                  face === 'image' && image
+                    ? null
+                    : face === 'icon' && icon
+                      ? jsx(Codicon, { name: icon }, 'glyph')
+                      : jsx(Codicon, { name: 'folder' }, 'glyph')
               }),
               jsx(Input, {
                 onChange: event => setTitle(event?.target?.value ?? ''),
@@ -15350,65 +15444,179 @@ function EditFolderDialog({ onClose, open, section }) {
               })
             ]
           }),
-          // The GLYPH grid: pick a face for the folder, or none (the folder icon).
-          jsx('div', {
-            // inline, not `grid-cols-10`: an arbitrary column count is not in the
-            // app's compiled stylesheet (the class-token check says so).
-            style: { display: 'grid', gap: 4, gridTemplateColumns: 'repeat(10, minmax(0, 1fr))' },
-            children: FOLDER_ICONS.map(name =>
-              jsx(
-                Button,
-                {
-                  'aria-label': name,
-                  'aria-pressed': icon === name ? 'true' : 'false',
-                  className: cn(
-                    'flex items-center justify-center rounded-md p-1',
-                    icon === name ? 'bg-(--ui-accent) text-white' : 'text-(--ui-text-secondary) hover:bg-(--chrome-action-hover)'
-                  ),
-                  onClick: () => setIcon(icon === name ? '' : name),
-                  size: 'icon-xs',
-                  type: 'button',
-                  variant: 'ghost',
-                  children: jsx(Codicon, { name })
-                },
-                `icon-${name}`
-              )
-            )
-          }),
-          // The fill: the same swatches the profile editor and the group headers
-          // use, clear row included.
-          jsx(ColorSwatches, {
-            clearLabel: 'No fill',
-            onChange: value => setColor(value || null),
-            swatches: PROFILE_SWATCHES,
-            value: color
-          }),
+          // ── TIER 1: THE FACE ────────────────────────────────────────────
+          // A picture, a glyph, or the members — ONE choice. The tiles make the
+          // choice explicit, so a picture the user already uploaded stays
+          // SELECTABLE after a colour was picked instead of being overwritten by
+          // it (Pedro, 2026-12-04: "if I upload an image myself, and then choose a
+          // color, I cannot choose the image again").
           jsxs('div', {
-            className: 'flex items-center',
+            className: 'grid gap-1.5',
             children: [
-              jsx('input', {
-                accept: 'image/png,image/jpeg,image/webp',
-                onChange: pickFile,
-                ref: fileRef,
-                style: { display: 'none' },
-                type: 'file'
+              jsx('span', {
+                className: 'text-[0.625rem] font-semibold uppercase tracking-wider text-(--ui-text-quaternary)',
+                children: 'Icon'
               }),
-              jsx(Button, {
-                onClick: () => fileRef.current?.click?.(),
-                size: 'sm',
-                type: 'button',
-                variant: 'outline',
-                children: 'Choose picture'
-              }),
-              image
-                ? jsx(Button, {
-                    onClick: () => setImage(null),
+              jsxs('div', {
+                className: 'flex items-center gap-1.5',
+                children: [
+                  // The picture tile IS the re-selection area.
+                  jsx(
+                    Button,
+                    {
+                      'aria-label': 'Use the picture',
+                      'aria-pressed': face === 'image' && image ? 'true' : 'false',
+                      className: cn(
+                        'flex items-center justify-center overflow-hidden rounded-md',
+                        face === 'image' && image
+                          ? 'ring-2 ring-(--ui-accent)'
+                          : 'ring-1 ring-(--chrome-action-hover)'
+                      ),
+                      onClick: () => (image ? setFace('image') : fileRef.current?.click?.()),
+                      size: 'icon-sm',
+                      type: 'button',
+                      variant: 'ghost',
+                      children: image
+                        ? jsx('span', {
+                            'aria-hidden': 'true',
+                            style: {
+                              backgroundImage: `url(${image})`,
+                              backgroundPosition: 'center',
+                              backgroundRepeat: 'no-repeat',
+                              backgroundSize: 'cover',
+                              borderRadius: AVATAR_RADIUS,
+                              display: 'block',
+                              height: 24,
+                              width: 24
+                            }
+                          })
+                        : jsx(Codicon, { name: 'file-media' })
+                    },
+                    'face-image'
+                  ),
+                  // The members: the 2x2 the folder wears when it has no face of
+                  // its own (Pedro, 2026-12-04: "add an option for 'no icon'").
+                  jsx(
+                    Button,
+                    {
+                      'aria-label': 'No icon — use the profiles inside',
+                      'aria-pressed': face === 'collage' ? 'true' : 'false',
+                      className: cn(
+                        'flex items-center justify-center rounded-md',
+                        face === 'collage' ? 'ring-2 ring-(--ui-accent)' : 'ring-1 ring-(--chrome-action-hover)'
+                      ),
+                      onClick: () => setFace('collage'),
+                      size: 'icon-sm',
+                      type: 'button',
+                      variant: 'ghost',
+                      children: jsx('span', {
+                        'aria-hidden': 'true',
+                        style: {
+                          display: 'grid',
+                          gap: 1,
+                          gridTemplateColumns: 'repeat(2, 9px)',
+                          placeContent: 'center'
+                        },
+                        children: [0, 1, 2, 3].map(slot =>
+                          jsx(
+                            'span',
+                            {
+                              style: {
+                                background: 'var(--ui-text-quaternary)',
+                                borderRadius: 2,
+                                display: 'block',
+                                height: 9,
+                                opacity: 0.55,
+                                width: 9
+                              }
+                            },
+                            `tile-${slot}`
+                          )
+                        )
+                      })
+                    },
+                    'face-collage'
+                  ),
+                  jsx('input', {
+                    accept: 'image/png,image/jpeg,image/webp',
+                    onChange: pickFile,
+                    ref: fileRef,
+                    style: { display: 'none' },
+                    type: 'file'
+                  }),
+                  jsx(Button, {
+                    onClick: () => fileRef.current?.click?.(),
                     size: 'sm',
                     type: 'button',
-                    variant: 'ghost',
-                    children: 'Remove picture'
-                  })
-                : null
+                    variant: 'outline',
+                    children: image ? 'Replace picture' : 'Upload picture'
+                  }),
+                  image
+                    ? jsx(Button, {
+                        onClick: () => {
+                          setImage(null)
+
+                          if (face === 'image') {
+                            setFace('collage')
+                          }
+                        },
+                        size: 'sm',
+                        type: 'button',
+                        variant: 'ghost',
+                        children: 'Remove'
+                      })
+                    : null
+                ]
+              }),
+              // The GLYPH grid — the same tier as the picture: picking one makes
+              // it the face, and the picture stays stored underneath.
+              jsx('div', {
+                // inline, not `grid-cols-10`: an arbitrary column count is not in
+                // the app's compiled stylesheet (the class-token check says so).
+                style: { display: 'grid', gap: 4, gridTemplateColumns: 'repeat(10, minmax(0, 1fr))' },
+                children: FOLDER_ICONS.map(name =>
+                  jsx(
+                    Button,
+                    {
+                      'aria-label': name,
+                      'aria-pressed': face === 'icon' && icon === name ? 'true' : 'false',
+                      className: cn(
+                        'flex items-center justify-center rounded-md p-1',
+                        face === 'icon' && icon === name
+                          ? 'bg-(--ui-accent) text-white'
+                          : 'text-(--ui-text-secondary) hover:bg-(--chrome-action-hover)'
+                      ),
+                      onClick: () => {
+                        setIcon(name)
+                        setFace('icon')
+                      },
+                      size: 'icon-xs',
+                      type: 'button',
+                      variant: 'ghost',
+                      children: jsx(Codicon, { name })
+                    },
+                    `icon-${name}`
+                  )
+                )
+              })
+            ]
+          }),
+          // ── TIER 2: THE BACKGROUND ──────────────────────────────────────
+          // The colour is behind whichever face is picked — it is not a third
+          // face, which is why it never changes what the folder shows.
+          jsxs('div', {
+            className: 'grid gap-1.5',
+            children: [
+              jsx('span', {
+                className: 'text-[0.625rem] font-semibold uppercase tracking-wider text-(--ui-text-quaternary)',
+                children: 'Background'
+              }),
+              jsx(ColorSwatches, {
+                clearLabel: 'No background',
+                onChange: value => setColor(value || null),
+                swatches: PROFILE_SWATCHES,
+                value: color
+              })
             ]
           }),
           note
@@ -16161,15 +16369,20 @@ function MessengerPane() {
                         'data-folder-bubble': block.id ? String(block.id) : undefined,
                         className: 'grid min-w-0 gap-0.5',
                         style: {
-                          // An open folder is ONE object: a soft tint behind its
-                          // profiles so membership is legible before you read a
-                          // single name (Pedro, 2026-12-04). The unfiled bucket
-                          // gets no bubble — it is the absence of a folder.
+                          // An open folder is ONE object, drawn in the folder's OWN
+                          // colour — the same fill the session-group box uses
+                          // (22%), with the colour as its edge, because a 14% wash
+                          // was invisible under the rows' hover fills (Pedro,
+                          // 2026-12-04: "I don't see the profiles surrounded by the
+                          // rounded bubble. Use the color chosen in the modal").
+                          // The unfiled bucket gets no bubble — it is the absence
+                          // of a folder.
                           background: block.color
-                            ? profileColorSoft(block.color, 14)
+                            ? profileColorSoft(block.color, 22)
                             : block.id
                               ? 'var(--chrome-action-hover)'
                               : undefined,
+                          border: block.color ? `1px solid ${block.color}` : undefined,
                           borderRadius: block.id ? 10 : undefined,
                           padding: block.id ? '2px 3px 3px' : undefined
                         },
@@ -17224,6 +17437,8 @@ export default {
  *  API: the app reads `default` and nothing else. */
 export const __internals = {
   // ── Perso: the flat list's decision layer ──
+  FOLDER_FACES,
+  folderFace,
   FOLDER_COLLAGE_MAX,
   folderCollageMembers,
   $sections,
