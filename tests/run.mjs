@@ -10736,6 +10736,47 @@ check(
     'a pinned row files somewhere else'
   )
   check(
+    'a pin survives the next poll: the pane keeps its own record beside the app\u2019s',
+    (() => {
+      const shipped = readFileSync(new URL('./plugin.js', import.meta.url), 'utf8')
+      const store = new Map([['personae-pins-v1', JSON.stringify(['KePt'])], ['hermes.desktop.pinnedSessions', JSON.stringify(['fromSidebar'])]])
+      const real = globalThis.localStorage
+
+      globalThis.localStorage = {
+        getItem: key => (store.has(key) ? store.get(key) : null),
+        key: index => [...store.keys()][index] ?? null,
+        setItem: (key, value) => store.set(key, String(value)),
+        get length() {
+          return store.size
+        }
+      }
+
+      let read = []
+
+      try {
+        read = __internals.readPinnedIds()
+      } finally {
+        globalThis.localStorage = real
+      }
+
+      return (
+        read.slice().sort().join(',') === 'fromsidebar,kept' &&
+        // the write has to reach that record, or the union is decoration
+        shipped.includes("localStorage.setItem(OWN_PINS_KEY, JSON.stringify([...next]))")
+      )
+    })(),
+    'a pin is forgotten as soon as the poll re-reads the app store'
+  )
+  check(
+    'the folder wears its own ring, held two pixels off the face',
+    (() => {
+      const shipped = readFileSync(new URL('./plugin.js', import.meta.url), 'utf8')
+
+      return shipped.includes('outline: `1px solid ${') && shipped.includes('outlineOffset: 2')
+    })(),
+    'the folder has no outline of its own'
+  )
+  check(
     'pins are read from the app\u2019s own store, so a pin set here is a pin in the sidebar',
     (() => {
       const store = new Map([
