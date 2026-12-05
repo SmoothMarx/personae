@@ -560,7 +560,7 @@ const AVATAR_ROW_SIZE = 17
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.14.5'
+const BUILD = '2.14.6'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 14
@@ -12944,7 +12944,26 @@ function SelectBar({ armed, busy, count, onApropos, onArchive, onClear, onClose,
   })
 }
 
-function Toolbar({ onFiles, onJobs, onNewGroup, onNewSessionDialog, onScreen, onSettings, onView, rows, t, toasts, view = 'roster' }) {
+function Toolbar({
+  onFiles,
+  onJobs,
+  onNewGroup,
+  onNewSessionDialog,
+  onScreen,
+  onSettings,
+  onView,
+  rows,
+  t,
+  toasts,
+  view = 'roster',
+  // A profile chosen in the rail answers "which profile?" already, so the +
+  // becomes a plain button: one press, one new session on that profile. The
+  // dropdown — and the profile list behind it, and "New session group" — is what
+  // All profiles still needs (Pedro, 2026-12-06: "if a particular profile is
+  // selected, the + button shouldn't have a dropdown, it should immediately open a
+  // new session with the selected profile").
+  directProfile = ''
+}) {
   // The button flips between the two bodies, so its label and glyph are both
   // chosen by the view it goes TO. Named here, not inline, because the codicon
   // extractor reads the letters this object asks for — a quoted comparison
@@ -13042,8 +13061,23 @@ function Toolbar({ onFiles, onJobs, onNewGroup, onNewSessionDialog, onScreen, on
         'panels'
       ),
       // ONE +, THREE nouns (Pedro, 2026-12-01): a session on a profile, a room
-      // where bots talk to each other, or a group of sessions.
-      jsxs(
+      // where bots talk to each other, or a group of sessions — while the rail is
+      // on All profiles. With a profile selected there is nothing to choose, so the
+      // press is the session.
+      directProfile
+        ? jsx(Tip, {
+            label: t('newSession'),
+            children: jsx(Button, {
+              'aria-label': t('newSession'),
+              className: 'rounded-md text-(--ui-text-tertiary) hover:text-foreground',
+              'data-new': '',
+              onClick: onNewSessionDialog,
+              size: 'icon-xs',
+              variant: 'ghost',
+              children: jsx(Codicon, { name: 'add' })
+            })
+          })
+        : jsxs(
         DropdownMenu,
         {
           children: [
@@ -17810,6 +17844,9 @@ function MessengerPane() {
         // profiles; with a profile chosen the rail has already answered the question
         // (Pedro, 2026-12-03: "if a particular profile is selected on the rail, the +
         // button opens a new session with the selected profile").
+        // …and with a profile selected the + is that press, not a menu: the rail
+        // already answered which profile (Pedro, 2026-12-06).
+        directProfile: railProfile,
         onNewSessionDialog: () => (railProfile ? newSession(railProfile) : $newSessionOpen.set(true)),
         onFiles: openCoreFiles,
         onSettings: () => $settingsOpen.set(true),
