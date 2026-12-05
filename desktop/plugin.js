@@ -560,7 +560,7 @@ const AVATAR_ROW_SIZE = 17
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.14.1'
+const BUILD = '2.14.2'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 14
@@ -9317,9 +9317,32 @@ function toggleBucketFold(bucket, inside) {
 // is unioned so a window that switched backends still sees its pins.
 const PIN_KEY = 'hermes.desktop.pinnedSessions'
 
-/** The durable (lineage-root) ids this window has pinned, lowercased. */
+/** The pane's OWN pin record. The app's store is written through its atom, and a
+ *  window that polls that store re-read it before the write landed — pin, then
+ *  unpinned five seconds later (the user, 2026-12-06: "pin doesn't seem to stick to
+ *  the session … after a few seconds, it gets unpinned"). What the user pinned
+ *  HERE is remembered HERE; the app's store is UNIONED in, so a pin made in the
+ *  Sessions tab still shows, and its absence can never erase ours. */
+const OWN_PINS_KEY = 'personae-pins-v1'
+
+/** The durable (lineage-root) ids this window has pinned, lowercased: the pane's
+ *  own record UNION the app's store. */
 function readPinnedIds() {
-  const pins = new Set()
+  const pins = new Set
+
+  try {
+    const own = JSON.parse(localStorage.getItem(OWN_PINS_KEY) || '[]')
+
+    if (Array.isArray(own)) {
+      for (const id of own) {
+        if (typeof id === 'string' && id) {
+          pins.add(id.toLowerCase())
+        }
+      }
+    }
+  } catch {
+    // an unreadable record is an empty one
+  }
 
   try {
     for (let index = 0; index < localStorage.length; index += 1) {
@@ -9371,10 +9394,20 @@ function setPinned(ids, pinned) {
     }
 
     try {
+      // The app's own verb, so the sidebar's Pinned section agrees. Best-effort:
+      // a host without it, or a store that drops the id, must not undo the click.
       host.sessions?.pin?.(String(id), Boolean(pinned))
     } catch {
       // a host without the verb still gets the pane's own section
     }
+  }
+
+  // The pane's record is what its own poll reads back, so the section survives the
+  // next five seconds whatever the app's store did with the write.
+  try {
+    localStorage.setItem(OWN_PINS_KEY, JSON.stringify([...next]))
+  } catch {
+    // storage full/blocked: the atom still answers this session
   }
 
   $pinnedIds.set([...next])
@@ -10668,6 +10701,18 @@ function ProfileRail({
                               // a picture.
                               color: block.color && face !== 'image' ? '#fff' : undefined,
                               height: RAIL_FACE,
+                              // A RING around the folder's own square, held off it
+                              // by two pixels — the Discord server-icon idiom, so a
+                              // folder is visible as a SHAPE in a column of faces
+                              // (the user, 2026-12-06: "add a small outline around the
+                              // folder icon with a bit more opacity, in order to
+                              // show the user, where the folder is").
+                              outline: `1px solid ${
+                                block.color
+                                  ? profileColorSoft(block.color, 65)
+                                  : 'color-mix(in oklab, var(--ui-text-tertiary) 45%, transparent)'
+                              }`,
+                              outlineOffset: 2,
                               width: RAIL_FACE
                             },
                             children: face === 'image' && block.image
