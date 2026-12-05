@@ -560,7 +560,7 @@ const AVATAR_ROW_SIZE = 17
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.14.3'
+const BUILD = '2.14.4'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 14
@@ -9271,9 +9271,18 @@ function sessionBucket(state, { activeMs = 0, held = false, pinned = false, seen
     return 'running'
   }
 
-  // A PIN outranks the unread ledger: a pinned row stays in Pinned whether or not
-  // he has read it, and its own dot still says what it is. Running stays above it
-  // — a pin must never hide a turn in flight.
+  // WAITING ON HIM IS NEVER 'READ', and never filed away from Unread: a session
+  // asking a question is the one thing the list exists to surface, so it outranks
+  // a pin (the user, 2026-12-06: "if a session is currently running, it cannot be
+  // read, it must stay in running or unread").
+  if (state === 'needs-input') {
+    // Waiting on his answer: not running, and certainly not read.
+    return 'unread'
+  }
+
+  // A PIN outranks the unread LEDGER (a pinned row he has already read stays in
+  // Pinned) but never a live state: running is handled above, and a question is
+  // handled just above this.
   if (pinned) {
     return 'pinned'
   }
@@ -9289,11 +9298,6 @@ function sessionBucket(state, { activeMs = 0, held = false, pinned = false, seen
     return 'unread'
   }
 
-  if (state === 'needs-input') {
-    // Waiting on his answer: not running, and certainly not read.
-    return 'unread'
-  }
-
   // Nothing live, and core's `unread` is not projected by the door this list is
   // drawn from — so the answer comes from the pane's own watermark, and it is
   // one question: has this row MOVED since he last opened it? Without this
@@ -9304,6 +9308,9 @@ function sessionBucket(state, { activeMs = 0, held = false, pinned = false, seen
   // A row the pane has never recorded is READ, not unread: `seedSeen` records
   // first sight at its current activity, and an unseeded row can only mean the
   // seed has not run yet — lighting it would paint history as a backlog.
+  // NOBODY LIVE REACHES THIS LINE: `working` answered first, and `needs-input`
+  // answered second, so a session in flight can only be Running or Unread — the
+  // one answer the user ruled out is Read (the user, 2026-12-06).
   return seenAt > 0 && activeMs > seenAt ? 'unread' : 'read'
 }
 

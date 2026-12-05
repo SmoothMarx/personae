@@ -10789,10 +10789,12 @@ check(
     JSON.stringify(__internals.BUCKETS)
   )
   check(
-    'a pin outranks unread but never running',
+    'a live session is never read: running wins, and a question outranks a pin',
     __internals.sessionBucket('working', { pinned: true }) === 'running' &&
+      __internals.sessionBucket('working', { activeMs: 1, held: true, seenAt: 99 }) === 'running' &&
       __internals.sessionBucket('idle', { activeMs: 10, pinned: true, seenAt: 5 }) === 'pinned' &&
-      __internals.sessionBucket('needs-input', { pinned: true }) === 'pinned' &&
+      __internals.sessionBucket('needs-input', { pinned: true }) === 'unread' &&
+      __internals.sessionBucket('needs-input', { held: true, pinned: true }) === 'unread' &&
       __internals.sessionBucket('idle', { activeMs: 10, seenAt: 5 }) === 'unread' &&
       __internals.sessionBucket('idle', { activeMs: 5, seenAt: 5 }) === 'read',
     'a pinned row files somewhere else'
