@@ -10832,6 +10832,21 @@ check(
     'a pin is forgotten as soon as the poll re-reads the app store'
   )
   check(
+    'with a profile selected the + is a plain button; on All profiles it is the menu',
+    (() => {
+      const shipped = readFileSync(new URL('./plugin.js', import.meta.url), 'utf8')
+
+      return (
+        shipped.includes('directProfile = \'\'') &&
+        shipped.includes('directProfile: railProfile') &&
+        // the press has to reach the same verb the menu item used, or the + opens
+        // a session on the wrong profile
+        /onNewSessionDialog: \(\) => \(railProfile \? newSession\(railProfile\)/.test(shipped)
+      )
+    })(),
+    'the + still opens a dropdown with one profile selected'
+  )
+  check(
     'the folder wears its ring while it is OPEN, and none while it is folded',
     (() => {
       const shipped = readFileSync(new URL('./plugin.js', import.meta.url), 'utf8')
