@@ -10832,13 +10832,16 @@ check(
     'a pin is forgotten as soon as the poll re-reads the app store'
   )
   check(
-    'the folder wears its own ring, held two pixels off the face',
+    'the folder wears its ring while it is OPEN, and none while it is folded',
     (() => {
       const shipped = readFileSync(new URL('./plugin.js', import.meta.url), 'utf8')
 
-      return shipped.includes('outline: `1px solid ${') && shipped.includes('outlineOffset: 2')
+      return (
+        shipped.includes('outline: block.collapsed') &&
+        shipped.includes('outlineOffset: block.collapsed ? undefined : 2')
+      )
     })(),
-    'the folder has no outline of its own'
+    'the ring is unconditional, so every folded folder reads as selected'
   )
   check(
     'pins are read from the app\u2019s own store, so a pin set here is a pin in the sidebar',

@@ -560,7 +560,7 @@ const AVATAR_ROW_SIZE = 17
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.14.4'
+const BUILD = '2.14.5'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 14
@@ -10759,12 +10759,19 @@ function ProfileRail({
                               // (the user, 2026-12-06: "add a small outline around the
                               // folder icon with a bit more opacity, in order to
                               // show the user, where the folder is").
-                              outline: `1px solid ${
-                                block.color
-                                  ? profileColorSoft(block.color, 65)
-                                  : 'color-mix(in oklab, var(--ui-text-tertiary) 45%, transparent)'
-                              }`,
-                              outlineOffset: 2,
+                              //
+                              // OPEN ONLY. Folded, the rail is a column of discs and
+                              // a ring there would claim selection on every folder
+                              // at once (the user, 2026-12-06: "the folder ring should
+                              // only activate when the folder is expanded").
+                              outline: block.collapsed
+                                ? undefined
+                                : `1px solid ${
+                                    block.color
+                                      ? profileColorSoft(block.color, 65)
+                                      : 'color-mix(in oklab, var(--ui-text-tertiary) 45%, transparent)'
+                                  }`,
+                              outlineOffset: block.collapsed ? undefined : 2,
                               width: RAIL_FACE
                             },
                             children: face === 'image' && block.image
