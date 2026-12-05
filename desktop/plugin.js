@@ -560,7 +560,7 @@ const AVATAR_ROW_SIZE = 17
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.14.2'
+const BUILD = '2.14.3'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 14
@@ -2206,6 +2206,15 @@ function noteReleased(profile, ids) {
  *  drag), then everything unfiled in one anonymous block. With no groups at all
  *  this is one anonymous block — exactly the flat list it has always been, so
  *  a profile nobody has filed anything into renders identically to before. */
+/** The ids this profile was last ordered by, from the atom every drag writes.
+ *  Read here rather than threaded through: the roster and the flat list both draw
+ *  boxes, and one of them has no order prop to give. */
+function savedSessionOrder(profile) {
+  const all = $sessionOrder.get() || {}
+
+  return (Array.isArray(all[String(profile || '')]) ? all[String(profile || '')] : []).map(String)
+}
+
 function sessionGroupBlocks(sessions, state, profile, released, cap = SESSIONS_PER_PROFILE) {
   const slice = profileSessionGroups(state, profile)
   const list = Array.isArray(sessions) ? sessions : []
@@ -2218,7 +2227,21 @@ function sessionGroupBlocks(sessions, state, profile, released, cap = SESSIONS_P
       continue
     }
 
-    const members = list.filter(session => memberGroupFor(slice.members, session) === group.id)
+    // INSIDE A BOX, THE DROP WINS. A drag that re-orders two members writes the
+    // profile's session order (see nextSessionIds), and the box used to redraw by
+    // activity — so the row went back where it was and the gesture read as broken
+    // (the user, 2026-12-06: "…or to re-organize the session order within a group").
+    // The saved order is applied here, stably: ids it does not name keep their
+    // page position below the ones it does.
+    const saved = savedSessionOrder(profile)
+    const rank = session => {
+      const index = saved.indexOf(String(session?.id || ''))
+
+      return index === -1 ? Number.MAX_SAFE_INTEGER : index
+    }
+    const members = list
+      .filter(session => memberGroupFor(slice.members, session) === group.id)
+      .sort((a, b) => rank(a) - rank(b))
 
     // HOME draws nothing while it is empty (the user, 2026-12-01: "there's still a
     // bunch of 'home' session groups that are empty"). Home is the bucket for
@@ -3562,6 +3585,16 @@ function dropAction(drag, target) {
       return onto === NO_PROJECT_ID
         ? { group: onto, ids: [drag.id], kind: 'projectRefused', profile: drag.profile }
         : { group: onto, ids: [drag.id], kind: 'sessionFile', profile: drag.profile }
+    }
+
+    // OUT of a plugin group: a box the plugin made is a document, so the plain
+    // list is a real destination and dropping there unfiles. A PROJECT box has no
+    // such place (the cwd IS the project), so there the only drop left is a
+    // re-order.
+    const leavingDocumentGroup = String(here).startsWith('sg-') && !onto
+
+    if (leavingDocumentGroup) {
+      return { ids: [drag.id], kind: 'sessionUnfile', profile: drag.profile }
     }
 
     // A grouped session dropped on the plain list used to LEAVE its group.
@@ -9435,7 +9468,7 @@ const BUCKET_RANK = { running: 0, pinned: 1, unread: 2, read: 3 }
  *  members by hand, but inside it the question is still "what needs my eyes".
  *  A bucket with no members draws nothing.
  */
-function bucketSessions(sessions, states, seen, focusedId, pinnedIds, heldIds) {
+function bucketSessions(sessions, states, seen, focusedId, pinnedIds, heldIds, order) {
   const pins = pinnedIds instanceof Set ? pinnedIds : new Set(Array.isArray(pinnedIds) ? pinnedIds : [])
   const holds = heldIds instanceof Set ? heldIds : new Set(Array.isArray(heldIds) ? heldIds : [])
   const list = Array.isArray(sessions) ? sessions : []
@@ -9455,9 +9488,21 @@ function bucketSessions(sessions, states, seen, focusedId, pinnedIds, heldIds) {
     })
   }
 
+  // Inside a BOX the user's own order comes first (`order`), because a drop
+  // between two members writes it and an activity sort threw it away on the next
+  // draw. Unnamed ids still fall back to activity, then id.
+  const saved = (Array.isArray(order) ? order : []).map(String)
+  const rank = session => {
+    const index = saved.indexOf(String(session?.id || ''))
+
+    return index === -1 ? Number.MAX_SAFE_INTEGER : index
+  }
+
   return BUCKETS.map(bucket => ({
     bucket,
-    rows: list.filter(session => bucketOf(session) === bucket).sort(byActivity)
+    rows: list
+      .filter(session => bucketOf(session) === bucket)
+      .sort((a, b) => rank(a) - rank(b) || byActivity(a, b))
   })).filter(group => group.rows.length)
 }
 
@@ -11136,7 +11181,8 @@ function PersoList({
             : // The same three dividers, inside the box: a grouped session is
               // still unread, running or read, and a box is not a place to lose
               // that.
-              bucketSessions(block.sessions, states, seen, focusedId, pins, holds).flatMap(group => [
+              bucketSessions(block.sessions, states, seen, focusedId, pins, holds, savedSessionOrder(item.profile)).flatMap(
+                group => [
                 jsx(
                   BucketDivider,
                   {
@@ -16984,7 +17030,27 @@ function MessengerPane() {
     }
 
     if (action.kind === 'sessionFile') {
-      void moveToProject(action.profile, action.ids, action.group)
+      // WHICH KIND OF BOX IS IT? A project box is a workspace, so the drop moves
+      // the session's cwd (`session.workspace.move`). A box the plugin made
+      // (`sg-…`) has no cwd at all, and routing it through the workspace verb
+      // made "drag a session into another group" a silent no-op — the refusal
+      // path only had a label for Home. Membership is a document write
+      // (the user, 2026-12-06: "allow the user to drag and drop sessions from one
+      // group to another").
+      if (projectCwdFor(action.profile, action.group)) {
+        void moveToProject(action.profile, action.ids, action.group)
+
+        return
+      }
+
+      fileIntoSessionGroup(action.profile, action.group, action.ids)
+
+      return
+    }
+
+    if (action.kind === 'sessionUnfile') {
+      // …and the other direction: out of a plugin group, onto the plain list.
+      fileIntoSessionGroup(action.profile, null, action.ids)
 
       return
     }
@@ -18509,6 +18575,11 @@ export const __internals = {
   nextSectionName,
   numberedName,
   sessionGroupMenuEntries,
+  bucketSessions,
+  dropAction,
+  sessionGroupBlocks,
+  $sessionGroups,
+  $sessionOrder,
   flatSessionItems,
   BUCKETS,
   BUCKET_RANK,
