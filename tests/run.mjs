@@ -10681,6 +10681,68 @@ check(
     'the bubble adds horizontal chrome on open, so the face moves'
   )
   check(
+    'a drop inside a group re-orders it — the box honours the saved order',
+    (() => {
+      const beforeOrder = __internals.$sessionOrder.get()
+      const beforeGroups = __internals.$sessionGroups.get()
+      const doc = {
+        zulu: {
+          collapsed: [],
+          groups: [{ collapsed: false, id: 'sg-1', name: 'G', sessions: ['s1', 's2', 's3'] }],
+          members: { s1: 'sg-1', s2: 'sg-1', s3: 'sg-1' },
+          order: ['sg-1']
+        }
+      }
+
+      __internals.$sessionOrder.set({ zulu: ['s3', 's1'] })
+      __internals.$sessionGroups.set(doc)
+
+      const blocks = __internals.sessionGroupBlocks(
+        [{ id: 's1' }, { id: 's2' }, { id: 's3' }],
+        doc,
+        'zulu',
+        []
+      )
+      const drawn = (blocks.find(block => block.id === 'sg-1')?.sessions || []).map(row => row.id)
+      const bucketed = __internals
+        .bucketSessions([{ id: 's1' }, { id: 's2' }, { id: 's3' }], {}, {}, '', [], [], ['s3', 's1'])
+        .flatMap(group => group.rows)
+        .map(row => row.id)
+
+      __internals.$sessionOrder.set(beforeOrder)
+      __internals.$sessionGroups.set(beforeGroups)
+
+      return drawn.join(',') === 's3,s1,s2' && bucketed.join(',') === 's3,s1,s2'
+    })(),
+    'a box sorts by activity, so a re-order inside it is thrown away'
+  )
+  check(
+    'a session dragged between groups files into membership, and out of one unfiles',
+    (() => {
+      const into = __internals.dropAction(
+        { group: 'sg-1', id: 's9', kind: 'session', profile: 'zulu' },
+        { groupBox: 'sg-2' }
+      )
+      const out = __internals.dropAction(
+        { group: 'sg-1', id: 's9', kind: 'session', profile: 'zulu' },
+        { session: 'x', profile: 'zulu' }
+      )
+      const reorder = __internals.dropAction(
+        { group: 'sg-1', id: 's9', kind: 'session', profile: 'zulu' },
+        { groupBox: 'sg-1', profile: 'zulu', session: 's8', sessionSide: 'after' }
+      )
+
+      return (
+        into?.kind === 'sessionFile' &&
+        into.group === 'sg-2' &&
+        out?.kind === 'sessionUnfile' &&
+        reorder?.kind === 'sessionOrder' &&
+        reorder.id === 's9'
+      )
+    })(),
+    'a drag between groups is a silent no-op or a re-order'
+  )
+  check(
     'a session he is READING stays in Unread until he clicks away',
     (() => {
       // opened (watermark moved past the activity), but held: still Unread
