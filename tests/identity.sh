@@ -60,7 +60,7 @@ if [ -f "$LOCAL_LIST" ]; then
   while IFS= read -r word; do
     [ -z "$word" ] && continue
     case "$word" in \#*) continue ;; esac
-    # word boundaries: a profile called `matt` must not fire on "matter"
+    # word boundaries: a profile called `lima` must not fire on "matter"
     m=$(printf '%s\n' "$msgs" | grep -Pic -- "\\b${word}\\b" || true)
     t=$(git grep -I -l -P -i -- "\\b${word}\\b" $(git rev-list --all) -- 2>/dev/null | wc -l)
     if [ "${m:-0}" != "0" ] || [ "${t:-0}" != "0" ]; then
