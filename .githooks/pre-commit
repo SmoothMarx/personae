@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# A commit is a publication. The author address is printed on the commit page and
+# returned by the API to anyone; it cannot be edited afterwards, only rewritten.
+#
+# Refuses to make a commit unless git is configured with a GitHub noreply
+# address. Set PUBLIC_COMMIT_EMAIL to pin one specific address.
+set -euo pipefail
+
+allowed="${PUBLIC_COMMIT_EMAIL:-55234597+SmoothMarx@users.noreply.github.com}"
+email=$(git config user.email || true)
+name=$(git config user.name || true)
+
+if [ -z "$email" ]; then
+  echo "commit refused: user.email is not set."
+  echo "  git config user.email $allowed"
+  echo "  git config user.name  SmoothMarx"
+  exit 1
+fi
+
+case "$email" in
+  *@users.noreply.github.com) ;;
+  *)
+    echo "commit refused: '$email' publishes a real mailbox on every commit."
+    echo "  git config user.email $allowed"
+    exit 1
+    ;;
+esac
+
+case "$name" in
+  *@*) echo "commit refused: user.name '$name' looks like an address."; exit 1 ;;
+  "")  echo "commit refused: user.name is not set."; exit 1 ;;
+esac

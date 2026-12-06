@@ -11,3 +11,7 @@ package-lock.json
 # python bytecode
 __pycache__/
 *.pyc
+
+# the local deny-list `tests/identity.sh` reads: it must never be published,
+# because it names the labels the repository is supposed to hide
+tests/.private-identifiers

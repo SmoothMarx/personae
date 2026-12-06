@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# The commit message is public text. Refuse one that carries a personal address,
+# a real home directory, or a private network id — those are the three that cannot
+# be taken back by editing a file later.
+set -uo pipefail
+
+msg_file="${1:?commit-msg hook needs the message file}"
+body=$(cat "$msg_file")
+status=0
+
+check() {   # check <label> <pattern>
+  hits=$(printf '%s\n' "$body" | grep -PI -o "$2" | sort -u || true)
+  if [ -n "$hits" ]; then
+    echo "commit refused: the message contains $1:"
+    printf '%s\n' "$hits" | sed 's/^/      /'
+    status=1
+  fi
+}
+
+check "an email address" '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}'
+check "a real home directory" '(C:[/\\]{1,2}Users[/\\]{1,2}|/home/|/Users/)(?!(you|user|hermes|alice|example|someone)\b)[A-Za-z0-9._-]+'
+check "a LAN address" '(^|[^0-9])(10\.[0-9]+\.[0-9]+\.[0-9]+|192\.168\.[0-9]+\.[0-9]+|172\.(1[6-9]|2[0-9]|3[01])\.[0-9]+\.[0-9]+)'
+check "a tailnet address" '(^|[^0-9])100\.(6[4-9]|[7-9][0-9]|1[0-2][0-9])\.[0-9]+\.[0-9]+'
+
+if [ "$status" -ne 0 ]; then
+  echo
+  echo "Rewrite the sentence without the value (use a placeholder), or quote the"
+  echo "check's own output — never the thing it found."
+fi
+exit "$status"

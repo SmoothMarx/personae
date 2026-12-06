@@ -19,6 +19,13 @@ if [ -x ./portability.sh ]; then
   echo
 fi
 
+# Then identity: the tree can be spotless while every commit publishes the
+# author's mailbox. Both checks read the published surface, not the working tree.
+if [ -x ./identity.sh ]; then
+  ./identity.sh || { echo; echo "identity check failed — fix the author or the message above"; exit 1; }
+  echo
+fi
+
 REPO="${HERMES_DESKTOP_REPO:-$HOME/.hermes/hermes-agent}"
 WORK=work
 
