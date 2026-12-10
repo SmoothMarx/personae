@@ -564,7 +564,7 @@ const AVATAR_ROW_SIZE = 20
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.17.1'
+const BUILD = '2.17.2'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 13
@@ -8255,6 +8255,19 @@ function SessionRow({
                 style: color ? { color } : undefined,
                 children: title
               }),
+              // ── the chips, in ONE clipping box ──────────────────────────
+              // They used to be siblings of the age, all `shrink-0`, all after
+              // the name — so when the pane was narrow the row's `overflow-hidden`
+              // ate the TAIL, which is the age ("7d", "22", "1w"). The user,
+              // 2026-12-10: "the datecreated column should accompany the resize
+              // of the width, currently it gets cut off". A wrapper that shrinks
+              // and clips puts the loss on the hint chips (profile label,
+              // channel, ↩/→, hidden/archived, matches) and leaves the age a
+              // sibling with nothing between it and the row's trailing edge.
+              jsxs('div', {
+                'data-row-chips': '',
+                className: 'flex min-w-0 shrink items-center gap-1.5 overflow-hidden',
+                children: [
               // WHICH profile this chat belongs to. Shrinkable and truncatable: it
               // is a hint, never the reason a title stops fitting.
               profileLabel
@@ -8344,7 +8357,9 @@ function SessionRow({
                     },
                     'matches'
                   )
-                : null,
+                : null
+                ]
+              }, 'chips'),
               age
                 ? jsx('span', { className: 'shrink-0 text-[0.75rem] text-(--ui-text-quaternary)', children: age })
                 : null

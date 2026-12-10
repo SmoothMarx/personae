@@ -5602,6 +5602,18 @@ check(
     R6_SRC.includes('markSessionGroupApropos(row.name, block.id)') &&
     !R6_SRC.includes('onApropos: () => aproposGroupSession(')
 )
+// The age is the row's NEWEST casualty of narrow widths: it sat last, after a
+// run of `shrink-0` chips, so the row's `overflow-hidden` ate it first ("the
+// datecreated column ... gets cut off"). The chips now clip inside their own box
+// and the age is a sibling of it — a structure, not a class, so it is checked as
+// one: the chip box must close BEFORE the age is built.
+check(
+  'the row’s age is a SIBLING of the chip box, so a narrow pane clips hints, not the date',
+  R6_SRC.includes("'data-row-chips'") &&
+    R6_SRC.indexOf("}, 'chips'),") > 0 &&
+    R6_SRC.indexOf("}, 'chips'),") < R6_SRC.indexOf("children: age")
+)
+
 check(
   'a refused delete keeps the strip open and prints the gateway’s reason',
   // The SIZE of that line is a cosmetic knob (the roster's type scale moved once
