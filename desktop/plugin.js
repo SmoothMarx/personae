@@ -124,6 +124,8 @@ import {
   Input,
   KEYBINDS_AREA,
   PALETTE_AREA,
+  ROUTES_AREA,
+  SIDEBAR_NAV_AREA,
   PROFILE_SWATCHES,
   RowButton,
   SearchField,
@@ -146,7 +148,7 @@ import {
   useQuery,
   useValue
 } from '@hermes/plugin-sdk'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { jsx, jsxs } from 'react/jsx-runtime'
 
 // ── BEGIN vendored markdown-text.js (sha256 d68979838c656d2d0e570495e815c088d3e7cd7f59ded38193a9f8f6cdc1a0da) — edit shared/markdown-text.js, then run scripts/vendor-markdown-text.sh ──
@@ -564,7 +566,7 @@ const AVATAR_ROW_SIZE = 20
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.18.3'
+const BUILD = '2.18.4'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 13
@@ -18154,6 +18156,49 @@ function revealRosterPane(t) {
   return false
 }
 
+/** The route behind the sidebar row — a HOP, not a page.
+ *
+ *  `sidebar.nav` can only navigate: its payload is `{ codicon, label, path }`
+ *  (`routes.ts:143`) and the sidebar renders each row as a link to that path.
+ *  There is no `onSelect`, and the rail above it has no contribution area at
+ *  all. So the row points here, and here does the two things the row cannot:
+ *  reveal the roster pane, and step back to whatever the user was actually
+ *  looking at.
+ *
+ *  Both happen in a LAYOUT effect, i.e. before the browser paints the page the
+ *  row just navigated to — the click reads as "open Personae", not as "a page
+ *  flashed past". `history.back()` rather than a guessed path: the row pushed an
+ *  entry, so going back restores a session, a page, another view — whatever it
+ *  replaced — and never invents a destination.
+ */
+function RosterHop() {
+  const stepped = useRef(false)
+
+  useLayoutEffect(() => {
+    if (stepped.current) {
+      return
+    }
+
+    stepped.current = true
+
+    if (typeof host.revealPane === 'function') {
+      host.revealPane(`${ID}:pane`)
+    }
+
+    try {
+      if (window.history.length > 1) {
+        window.history.back()
+      } else {
+        host.navigate?.('/')
+      }
+    } catch {
+      // a shell with no history still revealed the pane, which is the point
+    }
+  }, [])
+
+  return null
+}
+
 /** The launchers' glyph: the roster's icon, and how many sessions are waiting.
  *
  *  A COMPONENT, not the tool's own `badge` field: a tool's `data` is registered
@@ -18522,6 +18567,26 @@ export default {
         width: '280px'
       },
       render: () => jsx(MessengerPane, {})
+    })
+
+    // The sidebar row, next to Cahiers / AI Usage / Cron. It is a HOP (see
+    // `RosterHop`): the row navigates, the route reveals the pane and steps
+    // back. Registered after the panes so this plugin's own surface stays first
+    // in the registry, and with an explicit `order` so it sits with the core
+    // rows rather than under them.
+    ctx.register({
+      id: 'roster-route',
+      area: ROUTES_AREA,
+      title: 'Personae',
+      data: { path: '/personae' },
+      render: () => jsx(RosterHop, {})
+    })
+
+    ctx.register({
+      id: 'roster-nav',
+      area: SIDEBAR_NAV_AREA,
+      order: 10,
+      data: { codicon: 'organization', label: 'Personae', path: '/personae' }
     })
 
     // The right edge's Scheduled jobs tile — the same one Bots puts beside the

@@ -279,10 +279,12 @@ plugin.register(ctx)
 
 check('plugin id is the folder name', plugin.id === 'personae', `got ${plugin.id}`)
 check(
-  'seven contributions: one reveal action in four areas (palette, keybind, status bar, title bar), ONE pane carrying both views, Scheduled jobs, and the chat-empty hero',
-  contributions.length === 7 &&
+  'nine contributions: one reveal action in four areas (palette, keybind, status bar, title bar), ONE pane carrying both views, Scheduled jobs, the chat-empty hero, and the sidebar row with the route behind it',
+  contributions.length === 9 &&
     contributions.filter(c => c.area === 'panes').length === 2 &&
-    contributions.some(c => c.area === 'chat.empty'),
+    contributions.some(c => c.area === 'chat.empty') &&
+    contributions.some(c => c.area === 'routes') &&
+    contributions.some(c => c.area === 'sidebar.nav'),
   contributions.map(c => `${c.id}:${c.area}`).join(', ')
 )
 
@@ -296,9 +298,36 @@ const palette = contributions.find(c => c.area === 'palette') || {}
 const keybind = contributions.find(c => c.area === 'keybinds') || {}
 
 check(
-  'no route and no sidebar row: the pane is the surface, not a page',
-  !contributions.some(c => c.area === 'routes' || c.area === 'sidebar.nav'),
-  contributions.map(c => c.area).join(', ')
+  'the sidebar row exists, and the route behind it is a HOP, not a page',
+  (() => {
+    const nav = contributions.find(c => c.area === 'sidebar.nav')
+    const route = contributions.find(c => c.area === 'routes')
+
+    if (!nav || !route) {
+      return false
+    }
+
+    // The row can only navigate, so it must point at OUR route — a row whose
+    // path names no registered route is a row that navigates into nothing.
+    if (nav.data?.path !== route.data?.path || !route.data.path.startsWith('/')) {
+      return false
+    }
+
+    // ...and the route must paint NOTHING. A page here would cover the chat
+    // (1.0 routes render in the workspace pane), which is the whole reason the
+    // surface is a pane. The component has to reveal and step back instead.
+    const src = readFileSync(new URL('./plugin.js', import.meta.url), 'utf8')
+    const hop = src.slice(src.indexOf('function RosterHop'), src.indexOf('function RosterHop') + 1600)
+
+    return (
+      // the component PARKS on null: the row must not paint a page over the chat
+      hop.includes('return null') &&
+      hop.includes('useLayoutEffect') &&
+      hop.includes('host.revealPane(`${ID}:pane`)') &&
+      hop.includes('window.history.back()')
+    )
+  })(),
+  contributions.filter(c => c.area === 'routes' || c.area === 'sidebar.nav').map(c => `${c.id}:${c.data?.path}`).join(', ')
 )
 check(
   'the palette row and the keybind are one action id, so ⌘K shows the live combo',

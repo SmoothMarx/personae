@@ -62,7 +62,13 @@ So Personae is, and stays, a **pane beside the chat**, with four doors to it:
 | **⌘⌥P / Ctrl+Alt+P** | anywhere — also listed in the command palette as *Personae: roster beside chat* |
 | **Titlebar button** | the roster glyph in the titlebar; its tooltip carries the chord, and it shows how many sessions are waiting on you |
 | **Status-bar item** | the bar's right cluster: glyph, name, and the same count |
-| **The tab strip** | beside **Sessions / Bots**, where the pane lives |
+| **The sidebar row** | *Personae*, in the sidebar's nav list beside Cahiers / AI Usage / Cron |
+
+A `sidebar.nav` row can only navigate — its payload is a path — so the row points at a
+route of ours that reveals the pane and steps back in a layout effect, before the browser
+paints. Click it and the roster column comes back; the chat you were reading is still
+there. (The far-left icon rail has no plugin area at all, which is why the button lives in
+the list rather than on the rail.)
 
 The titlebar button and the status-bar item do the same thing; use whichever suits, and if
 one of them is in the way it is a one-line removal rather than a setting.
