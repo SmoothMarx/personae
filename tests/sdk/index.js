@@ -285,6 +285,13 @@ export const CHAT_EMPTY_AREA = 'chat.empty'
  *  src/app/routes.ts:100). Core reserves the path like its own routes. */
 export const ROUTES_AREA = 'routes'
 
+/** `statusBar.left` / `statusBar.right` — a bar item (a `render` node, or
+ *  `data` as a `StatusbarItem`). */
+export const STATUSBAR_AREAS = { left: 'statusBar.left', right: 'statusBar.right' }
+
+/** `titleBar.left` / `.center` / `.right` — a `TitlebarTool` chrome button. */
+export const TITLEBAR_AREAS = { center: 'titleBar.center', left: 'titleBar.left', right: 'titleBar.right' }
+
 /** `palette` — a ⌘K command row (`{id,label,run,keywords?,action?}`). */
 export const PALETTE_AREA = 'palette'
 

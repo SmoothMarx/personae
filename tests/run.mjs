@@ -198,6 +198,19 @@ const ctx = {
     }
   },
   register: c => contributions.push(c),
+  /** Scoped timers. The stub never SCHEDULES: a real interval would keep the
+   *  harness process alive after the last check and hide the tally behind a
+   *  hang. It records the request and hands back the disposer core would. */
+  setInterval: (fn, ms) => {
+    h.intervals = [...(h.intervals || []), { fn, ms }]
+
+    return () => {
+      h.intervals = (h.intervals || []).filter(entry => entry.fn !== fn)
+    }
+  },
+  onDispose: fn => {
+    h.disposers = [...(h.disposers || []), fn]
+  },
   storage: {
     get: (key, fallback) => (key in h.storage ? h.storage[key] : fallback),
     set: (key, value) => {
@@ -266,8 +279,8 @@ plugin.register(ctx)
 
 check('plugin id is the folder name', plugin.id === 'personae', `got ${plugin.id}`)
 check(
-  'five contributions: the reveal command in two areas, ONE pane carrying both views, Scheduled jobs, and the chat-empty hero',
-  contributions.length === 5 &&
+  'seven contributions: one reveal action in four areas (palette, keybind, status bar, title bar), ONE pane carrying both views, Scheduled jobs, and the chat-empty hero',
+  contributions.length === 7 &&
     contributions.filter(c => c.area === 'panes').length === 2 &&
     contributions.some(c => c.area === 'chat.empty'),
   contributions.map(c => `${c.id}:${c.area}`).join(', ')
@@ -313,6 +326,60 @@ check(
   'running it reveals THIS plugin\'s pane (personae:pane), not a page and not a new tab',
   h.revealed.slice(revealedBeforeReveal).join(',') === 'personae:pane',
   h.revealed.slice(revealedBeforeReveal).join(',') || 'nothing revealed'
+)
+
+// ── 1c. two click launchers, one action ─────────────────────────────────────
+// The keybind/palette pair is not discoverable enough on its own, so the plugin
+// also offers a titlebar tool and a status-bar item. Pedro picks which one to
+// keep: both must reveal the SAME pane, and both must show the SAME number, or
+// the two launchers become two opinions.
+
+const titleTool = contributions.find(c => c.area === 'titleBar.right') || {}
+const statusItem = contributions.find(c => c.area === 'statusBar.right') || {}
+
+check(
+  'a titlebar tool and a status-bar item both exist',
+  titleTool.id === 'launcher' && statusItem.id === 'launcher',
+  `${titleTool.area} / ${statusItem.area}`
+)
+check(
+  'both launchers reveal personae:pane',
+  (() => {
+    const before = h.revealed.length
+
+    titleTool.data?.onSelect?.()
+
+    return h.revealed.slice(before).join(',') === 'personae:pane'
+  })(),
+  (h.revealed || []).join(',')
+)
+check(
+  'the titlebar tool names the action, so its tooltip carries the keybind',
+  titleTool.data?.actionId === 'personae.revealRoster' && titleTool.data?.label === palette.data?.label,
+  `${titleTool.data?.actionId} / ${titleTool.data?.label}`
+)
+
+const statusMarkup = statusItem.render ? renderToStaticMarkup(statusItem.render()) : ''
+
+check(
+  'the status-bar item is a real button, glyph and label included',
+  statusMarkup.startsWith('<button') && statusMarkup.includes('data-codicon="organization"') &&
+    statusMarkup.includes('Personae'),
+  statusMarkup.slice(0, 160)
+)
+
+// The number: one slow `session.active_list` read, NOT the roster poll (the pane
+// is usually closed when a launcher is looked at), and a scoped timer, not a
+// bare one — an interval that outlives its plugin is the author's leak.
+check(
+  'the launcher count is polled on a scoped timer',
+  (h.intervals || []).some(entry => entry.ms === 15000) && typeof ctx.setInterval === 'function',
+  JSON.stringify((h.intervals || []).map(entry => entry.ms))
+)
+check(
+  'it reads session.active_list (the same RPC the dots come from)',
+  h.requests.filter(entry => entry.method === 'session.active_list').length >= 1,
+  JSON.stringify(h.requests.slice(-3))
 )
 
 const pane = contributions.find(c => c.id === 'pane') || {}

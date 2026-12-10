@@ -92,6 +92,8 @@
 
 import {
   ackStoredSessionId,
+  STATUSBAR_AREAS,
+  TITLEBAR_AREAS,
   Button,
   CHAT_EMPTY_AREA,
   Wordmark,
@@ -562,7 +564,7 @@ const AVATAR_ROW_SIZE = 17
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.15.1'
+const BUILD = '2.16.0'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 14
@@ -4163,6 +4165,34 @@ const ORPHAN_HEAD_TTL_MS = 60000
 const $profileLights = atom({})
 
 const $profileDots = atom({})
+/** How many sessions are WAITING on the user, across every profile — the number
+ *  both launchers (titlebar + status bar) show.
+ *
+ *  One `session.active_list` read, the same RPC the dots are built from, so the
+ *  number and the dots cannot disagree about what "waiting" means. Deliberately
+ *  NOT the roster poll: that one only runs while the pane is mounted, and a
+ *  launcher has to be right precisely when it is not.
+ *
+ *  `unread` is not counted here even though a profile's dot counts it: the
+ *  watermark behind it is written by client PATCH paths and is NULL on every
+ *  store this pane has seen, so a launcher counting it would show a number that
+ *  never clears. What the pane knows for certain is who is blocked on an answer. */
+const $awaitingCount = atom(0)
+/** Slow on purpose: this is a launcher's number, not a live transcript. */
+const AWAITING_POLL_MS = 15000
+
+async function refreshAwaitingCount() {
+  try {
+    const rows = await liveSessionRows()
+    const waiting = rows.filter(row => String(row?.status || '') === 'waiting').length
+
+    if ($awaitingCount.get() !== waiting) {
+      $awaitingCount.set(waiting)
+    }
+  } catch {
+    // A launcher's number is not worth a toast. The next tick tries again.
+  }
+}
 /** Per-SESSION state, from the same sweep that feeds the profile dots:
  *  `{sessionId: 'needs-input' | 'working' | 'unread' | 'idle'}`.
  *
@@ -18094,6 +18124,68 @@ function migrateLegacyStorage() {
   return copied
 }
 
+/** Put the roster back beside the chat. ONE door, three launchers (keybind,
+ *  palette row, and whichever of the titlebar/status-bar items survives).
+ *
+ *  A page cannot be this door: a 1.0 `routes` page is painted OVER the chat and
+ *  the SDK exports no transcript and no composer, so the only surface that shares
+ *  a window with a conversation is a pane — and this plugin already contributes
+ *  one. `revealPane` is the sanctioned verb for an explicit user action
+ *  (sdk/index.ts:1273) on the contribution-scoped id `<plugin>:<pane>`.
+ *
+ *  An older desktop has no reveal verb: the pane is registered and adopted on its
+ *  own there, so the fallback says where it is instead of pretending it opened. */
+function revealRosterPane(t) {
+  if (typeof host.revealPane === 'function') {
+    host.revealPane(`${ID}:pane`)
+
+    return true
+  }
+
+  host.notify?.({ kind: 'info', message: t('paneHint') })
+
+  return false
+}
+
+/** The launchers' glyph: the roster's icon, and how many sessions are waiting.
+ *
+ *  A COMPONENT, not the tool's own `badge` field: a tool's `data` is registered
+ *  once, so a `badge: 3` frozen at register time is a lie by lunchtime. Passed as
+ *  `jsx(PersonaeToolGlyph, {})` inside `icon`, it re-reads the atom on every
+ *  change the launcher is on screen for. */
+function PersonaeToolGlyph() {
+  const waiting = useValue($awaitingCount)
+
+  return jsxs('span', {
+    className: 'inline-flex items-center gap-1',
+    children: [
+      jsx(Codicon, { name: 'organization' }),
+      waiting > 0 ? jsx('span', { className: 'tabular-nums', children: String(waiting) }, 'waiting') : null
+    ]
+  })
+}
+
+/** The same launcher as a status-bar item. The classes are Kanban's own status
+ *  pill, which the app already ships — a plugin loads at runtime, so a class the
+ *  app never used is simply absent from its CSS (`tests/classes.mjs` proves it). */
+function PersonaeStatusButton() {
+  const waiting = useValue($awaitingCount)
+  const t = usePluginI18n(ID)
+
+  return jsxs('button', {
+    className:
+      'inline-flex h-full items-center gap-1 rounded-none px-1.5 text-[0.6875rem] tabular-nums transition-colors text-(--ui-text-tertiary) hover:bg-(--chrome-action-hover) hover:text-foreground',
+    onClick: () => revealRosterPane(t),
+    title: t('rosterBesideChat'),
+    type: 'button',
+    children: [
+      jsx(Codicon, { name: 'organization', size: '0.7rem' }),
+      jsx('span', { children: t('paneTitle') }),
+      waiting > 0 ? jsx('span', { children: String(waiting) }) : null
+    ]
+  })
+}
+
 export default {
   id: ID, // must match the folder name
   // The plugin's display name. It was 'Perso' while the flat list was a plugin
@@ -18314,17 +18406,47 @@ export default {
     // `host.revealPane` is the sanctioned verb for an explicit user action
     // (sdk/index.ts:1273) on the contribution-scoped id `<plugin>:<pane>`
     // (Pedro, 2026-12-10: "C").
-    const revealRoster = () => {
-      if (typeof host.revealPane === 'function') {
-        host.revealPane(`${ID}:pane`)
+    const revealRoster = () => revealRosterPane(ctx.i18n.t)
 
-        return
-      }
+    // The roster's number, kept fresh while the plugin is loaded: the launchers
+    // are visible when the pane is not, so the pane's own poll cannot be their
+    // source. Scoped timer when the host has one, and a disposed plain one when
+    // it does not — an interval that outlives its plugin is the author's leak.
+    void refreshAwaitingCount()
 
-      // An older desktop has no reveal verb. The pane is registered and adopted
-      // on its own there, so say where it is instead of pretending it opened.
-      host.notify?.({ kind: 'info', message: ctx.i18n.t('paneHint') })
+    if (typeof ctx.setInterval === 'function') {
+      ctx.setInterval(refreshAwaitingCount, AWAITING_POLL_MS)
+    } else {
+      const awaitingTimer = setInterval(refreshAwaitingCount, AWAITING_POLL_MS)
+
+      ctx.onDispose?.(() => clearInterval(awaitingTimer))
     }
+
+    // Two launchers, same action: the titlebar tool (always visible, one click)
+    // and the status-bar item (the bar Pedro already scans). He picks which one
+    // to keep — both are live, both show the same number, both reveal the same
+    // pane, so removing one later is a one-line delete.
+    ctx.register({
+      id: 'launcher',
+      area: STATUSBAR_AREAS.right,
+      order: 60,
+      render: () => jsx(PersonaeStatusButton, {})
+    })
+
+    ctx.register({
+      id: 'launcher',
+      area: TITLEBAR_AREAS.right,
+      order: 60,
+      data: {
+        id: `${ID}.roster`,
+        // The tooltip then shows the label AND the keybind hint, so the tool is
+        // also the discovery surface for ⌘⌥P / Ctrl+Alt+P.
+        actionId: 'personae.revealRoster',
+        icon: jsx(PersonaeToolGlyph, {}),
+        label: ctx.i18n.t('rosterBesideChat'),
+        onSelect: () => revealRoster()
+      }
+    })
 
     // ONE action id in two areas — the palette row points back at it, so ⌘K
     // shows the live combo. ⌘⌥P / Ctrl+Alt+P: core uses ⌥ only for its
