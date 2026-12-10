@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -138,37 +139,45 @@ def _denied_sources() -> set:
     return set(MACHINE_SOURCES)
 
 
-def _state_db_path(profile: str):
-    """The session store for one profile, from the documented home layout.
+# The one shape a profile name may take. It becomes a PATH SEGMENT below, so the
+# check is not cosmetic: `..` in an unchecked name reaches any `state.db` on disk.
+# Same pattern the gateway uses for profile names (catalog review, 2026-12-03).
+_PROFILE_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 
-    `get_hermes_home()` is public and profile-aware; the default home keeps its
-    `state.db` at the root and every other profile has its own. Resolving the
-    path here instead of calling a web-router helper is what keeps this route off
-    Hermes internals (see the catalog review, 2026-11-13).
+
+def _root_home() -> Path:
+    """The Hermes home the profiles hang off — never the serving profile's own.
+
+    ``get_hermes_home()`` answers with the LAUNCH profile's home, so serving as
+    ``dobbs`` used to build ``<root>/profiles/dobbs/state.db`` for a request that
+    asked for ``default``. Strip the ``profiles/<name>`` tail once and every
+    profile resolves from the same root (2026-12-03).
     """
-    from pathlib import Path
-
     from hermes_constants import get_hermes_home
 
     home = Path(get_hermes_home()).expanduser()
-    name = str(profile or "").strip()
 
-    # ``get_hermes_home()`` answers with the LAUNCH profile's home, and when that
-    # profile is ``default`` it may answer ``<root>/profiles/default`` — a
-    # directory that exists but holds no sessions table. The sessions of the
-    # default profile live at the ROOT, so strip a ``profiles/<name>`` tail before
-    # building any path (2026-12-03: default answered 0 rows against 7149 in the
-    # store, and eleven profiles answered 0 because their only rows were machine
-    # sources — the first half was this bug, the second is the deny list).
-    if home.parent.name == "profiles" and home.name == name:
-        home = home.parent.parent
-    elif home.name == "default" and home.parent.name == "profiles":
-        home = home.parent.parent
+    return home.parent.parent if home.parent.name == "profiles" else home
 
-    if not name or name == "default":
-        return home / "state.db"
 
-    return home / "profiles" / name / "state.db"
+def _state_db_path(profile: str):
+    """The session store for one profile, from the documented home layout.
+
+    The default home keeps its ``state.db`` at the root; every other profile has
+    its own under ``profiles/<name>/``. Resolving the path here instead of
+    calling a web-router helper is what keeps this route off Hermes internals
+    (see the catalog review, 2026-11-13). An unusable name answers ``None``
+    rather than a path: the caller then reports "no store" and the request never
+    touches the filesystem.
+    """
+    name = str(profile or "").strip() or "default"
+
+    if name != "default" and not _PROFILE_NAME.match(name):
+        return None
+
+    home = _root_home()
+
+    return home / "state.db" if name == "default" else home / "profiles" / name / "state.db"
 
 
 def _store(profile: str):
@@ -176,12 +185,13 @@ def _store(profile: str):
     from hermes_state import SessionDB
 
     path = _state_db_path(profile)
-    if not path.exists():
+    if path is None or not path.exists():
         return None
 
-    db = SessionDB(path)
-    # This half only reads; the class stays public, the write path is gone (see
-    # the module docstring: renames ride the gateway's own RPC now).
+    # ``read_only=True`` is the promise the module docstring makes: the plain
+    # constructor runs schema init/repair and takes the write lock, which mutates
+    # a store this route is only allowed to read (catalog review, 2026-12-03).
+    db = SessionDB(path, read_only=True)
     return db
 
 
