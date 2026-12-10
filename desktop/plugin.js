@@ -564,10 +564,10 @@ const AVATAR_ROW_SIZE = 20
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.17.0'
+const BUILD = '2.17.1'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
-const AVATAR_HEAD_SIZE = 16
+const AVATAR_HEAD_SIZE = 13
 /** Job-run sources, never conversations a human resumes. The backend's own
  *  listing deny-list (`INTERNAL_LISTING_SOURCES`) covers cron/webhook too since
  *  2026-10-09, so this is now belt-and-braces: it still holds if the pane is
@@ -655,10 +655,17 @@ function channelLabel(source) {
 
   return CHANNEL_LABELS[key] || key.replace(/[_-]+/g, ' ').replace(/\b[a-z]/g, char => char.toUpperCase())
 }
-/** Face size: the Bots rail's 34px (`bot-row.tsx` `BotFace size={34}`) scaled
- *  ×1.53 — deliberately BIGGER than bot mode (the reviewer’s call, size eyeballed).
+/** Face size on a profile row. 34px is Bots' own (`bot-row.tsx` `BotFace`); this
+ *  is that ×1.3, which is what fits the pane at its MINIMUM width (200px, see
+ *  `MIN_PANE_WIDTH`) with a name, an age and a chip on one line. It was 52 at
+ *  x1.53 and read as a poster beside the redesign's own list (Pedro, 2026-12-10:
+ *  "the original view, personae, is too big ... reduce the profile pictures").
  *  One number drives the row, the skeleton and the fallback chip. */
-const AVATAR_SIZE = 58
+const AVATAR_SIZE = 44
+/** The pane's floor. The app lets a pane be dragged to 80px, which no roster can
+ *  survive; 200px is the width this layout is DESIGNED against (a 44px face +
+ *  the tightest useful text column), on top of core's own `MIN_PANE_PX`. */
+const MIN_PANE_WIDTH = '200px'
 const AVATAR_RADIUS = '22%'
 /** The rail's list gutter, from `roster-pane-content.tsx`. */
 // `grid-cols-1` is load-bearing, not decoration: an implicit grid track is
@@ -18497,7 +18504,7 @@ export default {
       id: 'pane',
       area: 'panes',
       title: 'Personae',
-      data: { hideOnly: true, placement: 'left', width: '280px' },
+      data: { hideOnly: true, minWidth: MIN_PANE_WIDTH, placement: 'left', width: '280px' },
       render: () => jsx(MessengerPane, {})
     })
 

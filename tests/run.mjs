@@ -399,8 +399,8 @@ check(
   contributions.filter(c => c.area === 'panes').map(c => c.id).join(', ')
 )
 check(
-  'placement is left / 280px',
-  pane.data?.placement === 'left' && pane.data?.width === '280px',
+  'placement is left / 280px, with a 200px floor',
+  pane.data?.placement === 'left' && pane.data?.width === '280px' && pane.data?.minWidth === '200px',
   JSON.stringify(pane.data)
 )
 check(
@@ -430,8 +430,8 @@ let markup = render()
 // 3 skeleton rows, each: avatar box (real row geometry) + 2 text lines.
 check('loading paints skeletons', (markup.match(/data-slot="skeleton"/g) || []).length === 9)
 check(
-  'skeleton avatar uses the real row geometry (58px)',
-  markup.includes('height:58px;width:58px'),
+  'skeleton avatar uses the real row geometry (AVATAR_SIZE, 44px)',
+  markup.includes('height:44px;width:44px'),
   markup.match(/style="[^"]*"/g)?.slice(0, 3).join(' ')
 )
 check('loading paints no rows', !markup.includes('data-profile='))
