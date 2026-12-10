@@ -13,7 +13,7 @@ Right now, it is a plugin for the **Hermes Desktop** app.
 
 <h2><a href="https://github.com/SmoothMarx/personae-mobile">Personae is also available for Android!</a></h2>
 
-![The Personae tab in Hermes Desktop: the profile rail on the left, the Perso list of every profile's sessions under its Read header with one session selected and its status light, and that session's conversation open beside it](assets/personae-pane.png)
+![The Personae pane in Hermes Desktop: the profile rail on the left, the Perso list of every profile's sessions under its Read header with one session selected and its status light, and that session's conversation open beside it](assets/personae-pane.png)
 
 ---
 
@@ -47,9 +47,25 @@ Right now, it is a plugin for the **Hermes Desktop** app.
 1. **Settings → Plugins → Install from Git**
 2. Identifier: `SmoothMarx/personae` — a full `https://github.com/…` URL works too
 3. Confirm. The app installs `plugin.js` into its own `<hermes home>/desktop-plugins/personae/`
-4. The **Personae** tab appears beside **Sessions | Bots**
+4. The **Personae** pane appears beside **Sessions | Bots** in the left column
 
-If the tab doesn't show: open the command palette (⌘K / Ctrl+K) and run **Reload desktop plugins**.
+If it doesn't show: open the command palette (⌘K / Ctrl+K) and run **Reload desktop plugins**.
+
+### Four ways in
+
+A pane can share a window with a chat; a full page cannot — Hermes Desktop paints a page
+*over* the conversation, and the plugin API hands a plugin no transcript and no composer.
+So Personae is, and stays, a **pane beside the chat**, with four doors to it:
+
+| Door | Where |
+|---|---|
+| **⌘⌥P / Ctrl+Alt+P** | anywhere — also listed in the command palette as *Personae: roster beside chat* |
+| **Titlebar button** | the roster glyph in the titlebar; its tooltip carries the chord, and it shows how many sessions are waiting on you |
+| **Status-bar item** | the bar's right cluster: glyph, name, and the same count |
+| **The tab strip** | beside **Sessions / Bots**, where the pane lives |
+
+The titlebar button and the status-bar item do the same thing; use whichever suits, and if
+one of them is in the way it is a one-line removal rather than a setting.
 
 ### Manual
 Copy `desktop/plugin.js` into `<hermes home>/desktop-plugins/personae/`, then reload the plugins.
@@ -185,8 +201,13 @@ next launch.
 ## 🎭 The rail
 
 **One row per profile:** face, name, a preview of the last session, and its age. The
-rows sit a touch taller than the Bots rail and the faces are larger, on purpose — one
-of the first notes this plugin ever got was *"make it bigger than bot mode."*
+face is Bots' own 34px × 1.3 — big enough to recognise at a glance, small enough that a
+name, an age and a chip still fit on one line at the narrowest width the pane allows
+(**200px**, which the pane declares rather than letting the sash go to the 80px floor).
+
+A narrow pane folds the hint chips — profile label, channel, the Apropos marks,
+hidden/archived — and always keeps the date. It was the other way round until 2.17.2: the
+date sat last, behind a run of fixed-width chips, and took the loss.
 
 **Expand a face** → its sessions, newest first: status dot, title, preview, age.
 Parents stay where they are: a parent session and its Apropos child are both listed,
@@ -630,12 +651,14 @@ same one, so the two panes can never disagree about who someone is.
 
 ## Pinned
 
-The Sessions tab's pin, mirrored: a row's Pin verb calls the app's own
-`host.sessions.pin`, so a pin set here is the same pin the sidebar shows. The
-pane reads the store that verb persists to (`hermes.desktop.pinnedSessions`,
-bare key for a local connection plus one namespaced key per remote connection)
-and draws a **Pinned** section between Running and Unread. Running wins over a
-pin: a turn in flight must never be hidden by one.
+A row's Pin verb calls the app's own `host.sessions.pin`, so a pin set here is the
+same pin the sidebar shows, and the pane draws a **Pinned** section between Running
+and Unread. Running wins over a pin: a turn in flight must never be hidden by one.
+
+Pinning is **write-only** in the plugin API — there is no read verb, and the shell's
+own persisted preferences are private to the shell, so Personae keeps its own pin
+record rather than reading yours. The one-way cost: a pin made from the Sessions tab
+shows there and not here; a pin made here shows in both.
 
 ## The folder does not move
 

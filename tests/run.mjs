@@ -9430,13 +9430,13 @@ h.rest.byProfile = {}
         if (savedAvatar) h.queryResults['personae|avatar|zulu'] = savedAvatar
 
         return (
-          hero.includes('data-slot="profile_chat_empty"') &&
+          hero.includes('data-personae-empty') &&
           hero.includes(AVATAR_DATA_URL) &&
           hero.includes('>Zulu<') &&
           // No profile in view → no hero.
           stranger === '' &&
           // A profile in view → the hero draws even without an open record.
-          noClaim.includes('data-slot="profile_chat_empty"')
+          noClaim.includes('data-personae-empty')
         )
       })(),
       'the hero did not draw, or drew a chat it does not own'
@@ -10934,9 +10934,13 @@ check(
     'a pinned row files somewhere else'
   )
   check(
-    'a pin survives the next poll: the pane keeps its own record beside the app\u2019s',
+    'a pin survives the next poll: the pane keeps its OWN record, and never the shell\u2019s',
     (() => {
       const shipped = readFileSync(new URL('./plugin.js', import.meta.url), 'utf8')
+      // The shell's key is planted on purpose: it must come back EMPTY. Reading
+      // `hermes.desktop.*` is the boundary a catalog review refuses outright, and
+      // the plugin API exposes pins as write-only, so the pane's own record is the
+      // only honest source.
       const store = new Map([['personae-pins-v1', JSON.stringify(['KePt'])], ['hermes.desktop.pinnedSessions', JSON.stringify(['fromSidebar'])]])
       const real = globalThis.localStorage
 
@@ -10958,12 +10962,14 @@ check(
       }
 
       return (
-        read.slice().sort().join(',') === 'fromsidebar,kept' &&
-        // the write has to reach that record, or the union is decoration
-        shipped.includes("localStorage.setItem(OWN_PINS_KEY, JSON.stringify([...next]))")
+        read.slice().sort().join(',') === 'kept' &&
+        // the write has to reach that record, or the record is decoration
+        shipped.includes("localStorage.setItem(OWN_PINS_KEY, JSON.stringify([...next]))") &&
+        // ...and the shell's key must not even be named in the shipped file
+        !shipped.includes('hermes.desktop.')
       )
     })(),
-    'a pin is forgotten as soon as the poll re-reads the app store'
+    'the pane reads the app\u2019s own pinned set'
   )
   check(
     'with a profile selected the + is a plain button; on All profiles it is the menu',
@@ -10993,7 +10999,7 @@ check(
     'the ring is unconditional, so every folded folder reads as selected'
   )
   check(
-    'pins are read from the app\u2019s own store, so a pin set here is a pin in the sidebar',
+    'the app\u2019s own storage keys are never READ, and a pin made here still reaches the sidebar',
     (() => {
       const store = new Map([
         ['hermes.desktop.pinnedSessions', JSON.stringify(['AbC', 'def'])],
@@ -11017,9 +11023,16 @@ check(
         globalThis.localStorage = real
       }
 
-      return read.slice().sort().join(',') === 'abc,def,ghi'
+      const shipped = readFileSync(new URL('./plugin.js', import.meta.url), 'utf8')
+
+      return (
+        // nothing from the shell's store came back...
+        read.length === 0 &&
+        // ...and the write side is the sanctioned verb, so the sidebar still agrees
+        shipped.includes('host.sessions?.pin?.(String(id), Boolean(pinned))')
+      )
     })(),
-    'the pin list is not read from the store the app writes'
+    'the pin list is read from the store the app writes'
   )
 
   check(

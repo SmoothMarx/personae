@@ -1,5 +1,5 @@
 name: personae
-version: 2.17.2
+version: 2.18.0
 description: >-
   A messenger-style roster for Hermes Desktop: one row per profile with its live
   sessions — and one button away, Perso, a single flat list of every profile's
@@ -7,9 +7,10 @@ description: >-
   colour, glyph or uploaded picture; sessions are grouped by you, in session groups
   you create, rename, colour and delete (the pane never mints one itself). Plus
   search, status lights, multi-select and an Apropos beta that starts a session
-  already knowing the ones you picked. Reads each profile's sessions through the
-  app's own requests; writes only when you click (deletes and archives ask first);
-  no network calls, no telemetry.
+  already knowing the ones you picked. A pane beside the chat, reachable four ways:
+  ⌘⌥P, the command palette, a titlebar button, and a status-bar item. Reads each
+  profile's sessions through the app's own requests; writes only when you click
+  (deletes and archives ask first); no network calls, no telemetry.
 author: SmoothMarx
 license: GPL-3.0-or-later
 homepage: https://github.com/SmoothMarx/personae

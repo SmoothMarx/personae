@@ -564,7 +564,7 @@ const AVATAR_ROW_SIZE = 20
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.17.2'
+const BUILD = '2.18.0'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 13
@@ -9403,13 +9403,15 @@ function toggleBucketFold(bucket, inside) {
 
 /** The dividers, in the order they are drawn. */
 // ── Pins ────────────────────────────────────────────────────────────────────
-// The Sessions tab's own pin, mirrored: `host.sessions.pin` writes the SAME store
-// the app's ⇧-click writes, so a pin set here is a pin in the sidebar too. There
-// is no read verb for pins in the plugin API, so the list is read from the store
-// the atom persists to — the bare key on a local connection, and one namespaced
-// key per remote connection (see `lib/connection-scoped.ts`). Every matching key
-// is unioned so a window that switched backends still sees its pins.
-const PIN_KEY = 'hermes.desktop.pinnedSessions'
+// `host.sessions.pin` writes the SAME store the app's own ⇧-click writes, so a pin
+// set here is a pin in the Sessions sidebar too.
+//
+// It is WRITE-ONLY by design: the plugin API exposes no read verb for pins, and the
+// shell's own persisted preferences are private to the shell — a plugin that read one
+// back would be reaching into core state that can change in any update, and a catalog
+// review refuses it outright. So the pane keeps its OWN record and never reads the
+// shell's store. The cost, stated where the user meets it: a pin made in the Sessions
+// tab shows there and not here, while a pin made here shows in both.
 
 /** The pane's OWN pin record. The app's store is written through its atom, and a
  *  window that polls that store re-read it before the write landed — pin, then
@@ -9419,8 +9421,8 @@ const PIN_KEY = 'hermes.desktop.pinnedSessions'
  *  Sessions tab still shows, and its absence can never erase ours. */
 const OWN_PINS_KEY = 'personae-pins-v1'
 
-/** The durable (lineage-root) ids this window has pinned, lowercased: the pane's
- *  own record UNION the app's store. */
+/** The durable (lineage-root) ids this window has pinned, lowercased — the pane's
+ *  own record only (see the boundary note above). */
 function readPinnedIds() {
   const pins = new Set
 
@@ -9436,28 +9438,6 @@ function readPinnedIds() {
     }
   } catch {
     // an unreadable record is an empty one
-  }
-
-  try {
-    for (let index = 0; index < localStorage.length; index += 1) {
-      const key = localStorage.key(index)
-
-      if (!key || (key !== PIN_KEY && !key.startsWith(`${PIN_KEY}.`))) {
-        continue
-      }
-
-      const parsed = JSON.parse(localStorage.getItem(key) || '[]')
-
-      if (Array.isArray(parsed)) {
-        for (const id of parsed) {
-          if (typeof id === 'string' && id) {
-            pins.add(id.toLowerCase())
-          }
-        }
-      }
-    }
-  } catch {
-    // an unreadable store is an empty pin list, never a broken pane
   }
 
   return [...pins]
@@ -9950,7 +9930,7 @@ function ProfileChatEmpty({ sessionId }) {
   }
 
   return jsxs('div', {
-    'data-slot': 'profile_chat_empty',
+    'data-personae-empty': '',
     className:
       'pointer-events-none flex w-full min-w-0 flex-col items-center justify-center px-0.5 py-6 text-center text-muted-foreground sm:px-6 lg:px-8',
     children: [
