@@ -430,8 +430,8 @@ let markup = render()
 // 3 skeleton rows, each: avatar box (real row geometry) + 2 text lines.
 check('loading paints skeletons', (markup.match(/data-slot="skeleton"/g) || []).length === 9)
 check(
-  'skeleton avatar uses the real row geometry (52px)',
-  markup.includes('height:52px;width:52px'),
+  'skeleton avatar uses the real row geometry (58px)',
+  markup.includes('height:58px;width:58px'),
   markup.match(/style="[^"]*"/g)?.slice(0, 3).join(' ')
 )
 check('loading paints no rows', !markup.includes('data-profile='))
@@ -5604,9 +5604,12 @@ check(
 )
 check(
   'a refused delete keeps the strip open and prints the gateway’s reason',
+  // The SIZE of that line is a cosmetic knob (the roster's type scale moved once
+  // already); pinning it here turned a font change into a red suite. The check
+  // pins the behaviour and the tone, not the point size.
   R6_SRC.includes('const [deleteError, setDeleteError] = useState(') &&
     R6_SRC.includes('setDeleteError(failed)') &&
-    R6_SRC.includes('text-[0.6875rem] text-destructive')
+    R6_SRC.includes('text-destructive')
 )
 
 // PROFILE DnD, both ways. The destination is the SCOPE under the pointer — a

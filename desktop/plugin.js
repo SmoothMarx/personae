@@ -560,14 +560,14 @@ const FLAT_PAGE = 50
 const FLAT_FETCH = 500 // == SESSIONS_FILL_CAP, spelled out: that const is declared further down
 /** The picture on a session row. Small enough to repeat on every line, large
  *  enough that a profile is recognisable from its avatar alone. */
-const AVATAR_ROW_SIZE = 17
+const AVATAR_ROW_SIZE = 20
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.16.0'
+const BUILD = '2.17.0'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
-const AVATAR_HEAD_SIZE = 14
+const AVATAR_HEAD_SIZE = 16
 /** Job-run sources, never conversations a human resumes. The backend's own
  *  listing deny-list (`INTERNAL_LISTING_SOURCES`) covers cron/webhook too since
  *  2026-10-09, so this is now belt-and-braces: it still holds if the pane is
@@ -658,7 +658,7 @@ function channelLabel(source) {
 /** Face size: the Bots rail's 34px (`bot-row.tsx` `BotFace size={34}`) scaled
  *  ×1.53 — deliberately BIGGER than bot mode (the reviewer’s call, size eyeballed).
  *  One number drives the row, the skeleton and the fallback chip. */
-const AVATAR_SIZE = 52
+const AVATAR_SIZE = 58
 const AVATAR_RADIUS = '22%'
 /** The rail's list gutter, from `roster-pane-content.tsx`. */
 // `grid-cols-1` is load-bearing, not decoration: an implicit grid track is
@@ -8060,7 +8060,7 @@ function SessionRow({
         'flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-md border border-(--ui-stroke-secondary) bg-(--ui-bg-secondary) px-2 py-1.5',
       children: [
         jsx('span', {
-          className: 'min-w-0 truncate text-[0.6875rem] text-(--ui-text-tertiary)',
+          className: 'min-w-0 truncate text-[0.75rem] text-(--ui-text-tertiary)',
           children: multi ? `Delete these ${targets.length} sessions and their transcripts?` : 'Delete this session and its transcripts?'
         }, 'ask'),
         jsxs('div', {
@@ -8080,7 +8080,7 @@ function SessionRow({
         }, 'actions'),
         deleteError
           ? jsx('span', {
-              className: 'min-w-0 flex-1 truncate text-[0.6875rem] text-destructive',
+              className: 'min-w-0 flex-1 truncate text-[0.75rem] text-destructive',
               title: deleteError,
               children: deleteError
             }, 'why')
@@ -8235,7 +8235,7 @@ function SessionRow({
                     'span',
                     {
                       'data-row-mark': groupedChild ? 'child' : 'source',
-                      className: 'shrink-0 text-[0.6875rem] text-(--ui-text-quaternary)',
+                      className: 'shrink-0 text-[0.75rem] text-(--ui-text-quaternary)',
                       children: mark
                     },
                     'mark'
@@ -8256,7 +8256,7 @@ function SessionRow({
                     {
                       'data-row-profile': profile,
                       className:
-                        'min-w-0 shrink truncate rounded-sm px-1 text-[0.625rem] text-(--ui-text-quaternary)',
+                        'min-w-0 shrink truncate rounded-sm px-1 text-[0.6875rem] text-(--ui-text-quaternary)',
                       children: profileLabel
                     },
                     'profile-label'
@@ -8270,7 +8270,7 @@ function SessionRow({
                     'span',
                     {
                       className:
-                        'shrink-0 rounded-sm px-1 text-[0.625rem] uppercase text-(--ui-text-quaternary)',
+                        'shrink-0 rounded-sm px-1 text-[0.6875rem] uppercase text-(--ui-text-quaternary)',
                       children: channel
                     },
                     'channel'
@@ -8286,7 +8286,7 @@ function SessionRow({
                     'span',
                     {
                       'data-apropos-parent': parentLink.parent,
-                      className: 'shrink-0 text-[0.6875rem] text-(--ui-text-quaternary)',
+                      className: 'shrink-0 text-[0.75rem] text-(--ui-text-quaternary)',
                       children: `↩ ${clip(parentLink.label || parentLink.parent, 24)}`
                     },
                     'apropos-parent'
@@ -8297,7 +8297,7 @@ function SessionRow({
                     'span',
                     {
                       'data-apropos-children': String(childCount),
-                      className: 'shrink-0 text-[0.6875rem] text-(--ui-text-quaternary)',
+                      className: 'shrink-0 text-[0.75rem] text-(--ui-text-quaternary)',
                       children: `→ ${childCount}`
                     },
                     'apropos-children'
@@ -8309,7 +8309,7 @@ function SessionRow({
                     {
                       'data-session-hidden': storedId,
                       className:
-                        'shrink-0 rounded-sm px-1 text-[0.625rem] uppercase text-(--ui-text-quaternary)',
+                        'shrink-0 rounded-sm px-1 text-[0.6875rem] uppercase text-(--ui-text-quaternary)',
                       children: 'hidden'
                     },
                     'hidden-chip'
@@ -8321,7 +8321,7 @@ function SessionRow({
                     {
                       'data-session-archived': storedId,
                       className:
-                        'shrink-0 rounded-sm px-1 text-[0.625rem] uppercase text-(--ui-text-quaternary)',
+                        'shrink-0 rounded-sm px-1 text-[0.6875rem] uppercase text-(--ui-text-quaternary)',
                       children: 'archived'
                     },
                     'archived-chip'
@@ -8332,14 +8332,14 @@ function SessionRow({
                     'span',
                     {
                       'data-session-matches': String(matches),
-                      className: 'shrink-0 text-[0.6875rem] text-(--ui-text-quaternary)',
+                      className: 'shrink-0 text-[0.75rem] text-(--ui-text-quaternary)',
                       children: `${matches} matches`
                     },
                     'matches'
                   )
                 : null,
               age
-                ? jsx('span', { className: 'shrink-0 text-[0.6875rem] text-(--ui-text-quaternary)', children: age })
+                ? jsx('span', { className: 'shrink-0 text-[0.75rem] text-(--ui-text-quaternary)', children: age })
                 : null
                   ]
                 }),
@@ -8348,7 +8348,7 @@ function SessionRow({
                 preview
                   ? jsx('div', {
                       'data-session-preview': storedId,
-                      className: 'min-w-0 truncate text-[0.625rem] text-(--ui-text-quaternary)',
+                      className: 'min-w-0 truncate text-[0.6875rem] text-(--ui-text-quaternary)',
                       style: { lineHeight: '15px' },
                       children: preview
                     }, 'preview')
@@ -8865,7 +8865,7 @@ function GroupColorRow({ groupId, profile }) {
         'div',
         {
           className:
-            'px-1 pb-1 text-[0.6875rem] font-semibold uppercase tracking-wider text-(--ui-text-quaternary)',
+            'px-1 pb-1 text-[0.75rem] font-semibold uppercase tracking-wider text-(--ui-text-quaternary)',
           children: 'Group color'
         },
         'label'
@@ -8970,7 +8970,7 @@ function SessionGroupHeading({
       jsxs(RowButton, {
         'aria-expanded': block.collapsed ? 'false' : 'true',
         className:
-          'flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1 py-1 text-left text-[0.6875rem] font-semibold uppercase tracking-wider text-(--ui-text-quaternary) hover:bg-(--chrome-action-hover)',
+          'flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1 py-1 text-left text-[0.75rem] font-semibold uppercase tracking-wider text-(--ui-text-quaternary) hover:bg-(--chrome-action-hover)',
         onClick: guardClick(() => onToggle(block.id)),
         children: [
           jsx(DisclosureCaret, { open: !block.collapsed }, 'caret'),
@@ -9014,7 +9014,7 @@ function SessionGroupHeading({
                 'span',
                 {
                   'data-apropos-group-children': String(aproposCount),
-                  className: 'shrink-0 text-[0.625rem]',
+                  className: 'shrink-0 text-[0.6875rem]',
                   children: `→ ${aproposCount}`
                 },
                 'apropos-group-children'
@@ -9785,7 +9785,7 @@ function BucketDivider({ bucket, collapsed = false, count, inside, onToggle, t }
           'span',
           {
             className:
-              'shrink-0 text-[0.625rem] font-semibold uppercase tracking-wider text-(--ui-text-quaternary)',
+              'shrink-0 text-[0.6875rem] font-semibold uppercase tracking-wider text-(--ui-text-quaternary)',
             children: t(BUCKET_LABEL_KEY[bucket])
           },
           'label'
@@ -9793,7 +9793,7 @@ function BucketDivider({ bucket, collapsed = false, count, inside, onToggle, t }
         jsx(
           'span',
           {
-            className: 'shrink-0 text-[0.625rem] text-(--ui-text-quaternary)',
+            className: 'shrink-0 text-[0.6875rem] text-(--ui-text-quaternary)',
             children: String(count)
           },
           'count'
@@ -10885,7 +10885,7 @@ function ProfileRail({
                   jsx(
                     'span',
                     {
-                      className: 'w-full truncate text-center text-[0.5625rem] leading-none text-(--ui-text-quaternary)',
+                      className: 'w-full truncate text-center text-[0.625rem] leading-none text-(--ui-text-quaternary)',
                       children: block.name
                     },
                     'label'
@@ -11305,7 +11305,7 @@ function PersoList({
                 {
                   'data-show-more': String(items.length - limit),
                   className:
-                    'rounded-sm px-1.5 py-1 text-[0.6875rem] text-(--ui-text-quaternary) hover:bg-(--chrome-action-hover)',
+                    'rounded-sm px-1.5 py-1 text-[0.75rem] text-(--ui-text-quaternary) hover:bg-(--chrome-action-hover)',
                   onClick: () => onMore?.(),
                   type: 'button',
                   children: `${t('showMore')} (${items.length - limit})`
@@ -11313,7 +11313,7 @@ function PersoList({
                 'show-more'
               ),
               jsx('span', {
-                className: 'min-w-0 truncate text-[0.625rem] text-(--ui-text-quaternary)',
+                className: 'min-w-0 truncate text-[0.6875rem] text-(--ui-text-quaternary)',
                 children: `${items.length} ${t('sessionsLabel')}`
               }, 'count')
             ]
@@ -11327,7 +11327,7 @@ function PersoList({
             {
               'data-hidden-toggle': String(hiddenCount),
               className:
-                'min-w-0 self-start px-2 py-1 pl-4 text-left text-[0.6875rem] text-(--ui-text-quaternary) hover:bg-(--chrome-action-hover)',
+                'min-w-0 self-start px-2 py-1 pl-4 text-left text-[0.75rem] text-(--ui-text-quaternary) hover:bg-(--chrome-action-hover)',
               onClick: () => onToggleHidden?.(),
               type: 'button',
               children: revealHidden
@@ -11460,7 +11460,7 @@ function ArchivedSection({ handlers, names, nowMs, onToggle, open, profileRows, 
       jsxs('button', {
         'aria-expanded': open ? 'true' : 'false',
         className:
-          'flex min-w-0 items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-[0.6875rem] font-semibold uppercase tracking-wider text-(--ui-text-quaternary) hover:bg-(--chrome-action-hover)',
+          'flex min-w-0 items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-[0.75rem] font-semibold uppercase tracking-wider text-(--ui-text-quaternary) hover:bg-(--chrome-action-hover)',
         onClick: () => onToggle?.(),
         type: 'button',
         children: [
@@ -11488,7 +11488,7 @@ function ArchivedSection({ handlers, names, nowMs, onToggle, open, profileRows, 
       open
         ? query.isPending
           ? jsx('div', {
-              className: 'px-2 py-1 pl-4 text-[0.6875rem] text-(--ui-text-quaternary)',
+              className: 'px-2 py-1 pl-4 text-[0.75rem] text-(--ui-text-quaternary)',
               children: t('loading')
             }, 'archived-loading')
           : unreadable.length
@@ -11496,7 +11496,7 @@ function ArchivedSection({ handlers, names, nowMs, onToggle, open, profileRows, 
                 'div',
                 {
                   'data-archived-unreadable': unreadable.join(','),
-                  className: 'min-w-0 px-2 py-1 pl-4 text-[0.6875rem] text-(--ui-text-quaternary)',
+                  className: 'min-w-0 px-2 py-1 pl-4 text-[0.75rem] text-(--ui-text-quaternary)',
                   children: t('archivedUnreadable', unreadable.length)
                 },
                 'archived-unreadable'
@@ -11522,7 +11522,7 @@ function ArchivedSection({ handlers, names, nowMs, onToggle, open, profileRows, 
                   )
                 )
               : jsx('div', {
-                  className: 'px-2 py-1 pl-4 text-[0.6875rem] text-(--ui-text-quaternary)',
+                  className: 'px-2 py-1 pl-4 text-[0.75rem] text-(--ui-text-quaternary)',
                   children: t('archivedEmpty')
                 }, 'archived-empty')
         : null
@@ -11795,7 +11795,7 @@ function ProfileRow({
                                   // Shrinkable and truncatable: the badge is a
                                   // hint, never the reason the row stops fitting.
                                   className:
-                                    'min-w-0 shrink truncate rounded-sm px-1 text-[0.625rem] uppercase text-(--ui-text-quaternary)',
+                                    'min-w-0 shrink truncate rounded-sm px-1 text-[0.6875rem] uppercase text-(--ui-text-quaternary)',
                                   children: 'default'
                                 })
                               : null
@@ -11818,7 +11818,7 @@ function ProfileRow({
                               'span',
                               {
                                 'data-profile-dot-count': dot.count,
-                                className: 'shrink-0 rounded-sm px-1 text-[0.625rem] font-medium',
+                                className: 'shrink-0 rounded-sm px-1 text-[0.6875rem] font-medium',
                                 style: { color: ROLLUP_INK[dot.state] },
                                 children: String(dot.count)
                               },
@@ -11827,7 +11827,7 @@ function ProfileRow({
                           : null,
                         age
                           ? jsx('span', {
-                              className: 'shrink-0 text-[0.6875rem] text-(--ui-text-quaternary)',
+                              className: 'shrink-0 text-[0.75rem] text-(--ui-text-quaternary)',
                               children: age
                             })
                           : null
@@ -12102,7 +12102,7 @@ function ProfileRow({
                   'button',
                   {
                     className:
-                      'rounded-sm px-1.5 py-1 text-[0.6875rem] text-(--ui-text-quaternary) hover:bg-(--chrome-action-hover)',
+                      'rounded-sm px-1.5 py-1 text-[0.75rem] text-(--ui-text-quaternary) hover:bg-(--chrome-action-hover)',
                     onClick: () => onView(row.name, 'all'),
                     type: 'button',
                     children: t('viewAll')
@@ -12113,7 +12113,7 @@ function ProfileRow({
                   'button',
                   {
                     className:
-                      'rounded-sm px-1.5 py-1 text-[0.6875rem] text-(--ui-text-quaternary) hover:bg-(--chrome-action-hover)',
+                      'rounded-sm px-1.5 py-1 text-[0.75rem] text-(--ui-text-quaternary) hover:bg-(--chrome-action-hover)',
                     onClick: () => onView(row.name, 'archived'),
                     type: 'button',
                     children: t('viewArchived')
@@ -12128,7 +12128,7 @@ function ProfileRow({
                       'button',
                       {
                         className:
-                          'rounded-sm px-1.5 py-1 text-[0.6875rem] text-(--ui-text-quaternary) hover:bg-(--chrome-action-hover)',
+                          'rounded-sm px-1.5 py-1 text-[0.75rem] text-(--ui-text-quaternary) hover:bg-(--chrome-action-hover)',
                         onClick: () => onView(row.name, 'hidden'),
                         type: 'button',
                         children: `${t('viewHidden')} (${hiddenCount})`
@@ -12152,7 +12152,7 @@ function ProfileRow({
               // whole per-profile hit list is drawn.
               'data-more-hits': String(extra),
               className:
-                'min-w-0 px-2 py-1 pl-4 text-left text-[0.6875rem] text-(--ui-text-quaternary) hover:bg-(--chrome-action-hover)',
+                'min-w-0 px-2 py-1 pl-4 text-left text-[0.75rem] text-(--ui-text-quaternary) hover:bg-(--chrome-action-hover)',
               onClick: () => $listView.set(moreHitsTarget(row.name, $searchQuery.get())),
               type: 'button',
               children: `${extra} more`
@@ -12379,7 +12379,7 @@ function SectionHeading({
         'aria-expanded': block.collapsed ? 'false' : 'true',
         'data-group': block.id,
         className:
-          'flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 py-1 text-left text-[0.6875rem] font-semibold uppercase tracking-wider text-(--ui-text-quaternary) hover:bg-(--chrome-action-hover)',
+          'flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 py-1 text-left text-[0.75rem] font-semibold uppercase tracking-wider text-(--ui-text-quaternary) hover:bg-(--chrome-action-hover)',
         onClick: guardClick(() => toggleCollapsed(block.id)),
         children: [
           jsx(DisclosureCaret, { open: !block.collapsed }),
@@ -12687,7 +12687,7 @@ function NewSessionDialog({ groups, onClose, onPick, open, rows, t }) {
                     group.name
                       ? jsx('p', {
                           className:
-                            'text-[0.625rem] font-semibold uppercase tracking-wider text-(--ui-text-quaternary)',
+                            'text-[0.6875rem] font-semibold uppercase tracking-wider text-(--ui-text-quaternary)',
                           children: group.name
                         })
                       : null,
@@ -12708,7 +12708,7 @@ function NewSessionDialog({ groups, onClose, onPick, open, rows, t }) {
                     jsx('div', { className: 'min-w-0 overflow-hidden', children: jsx(Avatar, { row }) }, 'avatar'),
                     jsx(
                       'span',
-                      { className: 'w-full truncate text-center text-[0.6875rem]', children: row.label || row.name },
+                      { className: 'w-full truncate text-center text-[0.75rem]', children: row.label || row.name },
                       'label'
                     )
                   ]
@@ -12757,7 +12757,7 @@ function SettingsDialog({ activity, onActivity, onClose, onToggleToasts, open, t
             className: 'grid gap-1',
             children: [
               jsx('p', {
-                className: 'text-[0.6875rem] font-semibold uppercase tracking-wider text-(--ui-text-quaternary)',
+                className: 'text-[0.75rem] font-semibold uppercase tracking-wider text-(--ui-text-quaternary)',
                 children: t('activityLabel')
               }),
               ...[
@@ -12814,7 +12814,7 @@ function SettingsDialog({ activity, onActivity, onClose, onToggleToasts, open, t
             ]
           }),
           jsx('p', {
-            className: 'text-[0.6875rem] text-(--ui-text-quaternary)',
+            className: 'text-[0.75rem] text-(--ui-text-quaternary)',
             children: `${t('build')} ${BUILD}`
           })
         ]
@@ -12934,7 +12934,7 @@ function SelectBar({ armed, busy, count, onApropos, onArchive, onClear, onClose,
       jsx(
         'span',
         {
-          className: 'min-w-0 truncate text-[0.6875rem] text-(--ui-text-quaternary)',
+          className: 'min-w-0 truncate text-[0.75rem] text-(--ui-text-quaternary)',
           children: status || `${count} ${t('selected')}`
         },
         'count'
@@ -14222,7 +14222,7 @@ function ScreenHero({ profile }) {
             children: [
               jsx(Codicon, { className: 'text-[2.25rem] text-white/30', name: TONE_ICON[tone] }, 'glyph'),
               jsx('span', {
-                className: 'absolute bottom-1.5 left-2 text-[0.6875rem] text-white/70',
+                className: 'absolute bottom-1.5 left-2 text-[0.75rem] text-white/70',
                 children: caption
               }, 'caption')
             ]
@@ -14334,7 +14334,12 @@ function openScreenPane(profile, label) {
     profile
   )
 
+  // `surface: 'tool-panel'` is the 1.0 shell's right-hand panel, beside Overview,
+  // Files, Terminal and Browser — where a "show me this profile's screen" pane
+  // belongs. The classic shell ignores it and opens a main workspace tab, which
+  // is the same thing it always did.
   const close = host.openWorkspace(`${ID}:screen:${profile}`, {
+    surface: 'tool-panel',
     title: `${profile} · ${label}`,
     minWidth: '28rem',
     onClose: () => screenTabs.delete(profile),
@@ -14858,7 +14863,7 @@ function ScreenView({ back, onClose, profile }) {
               'flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-md border border-(--ui-stroke-secondary) bg-(--ui-bg-secondary) px-2 py-1.5',
             children: [
               jsx('span', {
-                className: 'min-w-0 truncate text-[0.6875rem] text-(--ui-text-tertiary)',
+                className: 'min-w-0 truncate text-[0.75rem] text-(--ui-text-tertiary)',
                 children: t(stopQuestion || 'screenStopForce')
               }, 'ask'),
               jsxs('div', {
@@ -14873,7 +14878,7 @@ function ScreenView({ back, onClose, profile }) {
         : null,
       verbs.blocker
         ? jsx('div', {
-            className: 'rounded-md border border-(--ui-stroke-secondary) px-2 py-1.5 text-[0.6875rem] text-(--ui-text-tertiary)',
+            className: 'rounded-md border border-(--ui-stroke-secondary) px-2 py-1.5 text-[0.75rem] text-(--ui-text-tertiary)',
             children: verbs.blocker
           }, 'blocker')
         : null,
@@ -14945,11 +14950,11 @@ function ScreenView({ back, onClose, profile }) {
             className: 'grid min-w-0 grid-cols-1 gap-1 rounded-md border border-(--ui-stroke-secondary) px-2 py-1.5',
             children: [
               jsx('span', {
-                className: 'text-[0.6875rem] uppercase tracking-wider text-(--ui-text-quaternary)',
+                className: 'text-[0.75rem] uppercase tracking-wider text-(--ui-text-quaternary)',
                 children: t('screenInstallLog')
               }, 'label'),
               jsx('div', {
-                className: 'max-h-40 overflow-y-auto font-mono text-[0.6875rem] leading-relaxed text-(--ui-text-tertiary)',
+                className: 'max-h-40 overflow-y-auto font-mono text-[0.75rem] leading-relaxed text-(--ui-text-tertiary)',
                 children: installState.lines.map((line, index) =>
                   jsx('div', { children: line.key ? t(line.key) : line.text || ' ' }, `line-${index}`)
                 )
@@ -15204,7 +15209,7 @@ function RoutineDetail({ job, nowMs, onClose, open }) {
             issue
               ? jsx('div', {
                   className:
-                    'rounded-md border border-(--ui-stroke-secondary) px-2 py-1.5 text-[0.6875rem] leading-4 text-(--ui-accent)',
+                    'rounded-md border border-(--ui-stroke-secondary) px-2 py-1.5 text-[0.75rem] leading-4 text-(--ui-accent)',
                   children: issue
                 })
               : null,
@@ -15215,7 +15220,7 @@ function RoutineDetail({ job, nowMs, onClose, open }) {
                   className: 'flex min-w-0 items-baseline gap-3',
                   children: [
                     jsx('span', {
-                      className: 'w-20 shrink-0 text-[0.6875rem] text-(--ui-text-quaternary)',
+                      className: 'w-20 shrink-0 text-[0.75rem] text-(--ui-text-quaternary)',
                       children: label
                     }),
                     jsx('span', {
@@ -15274,7 +15279,7 @@ function CreateJobDialog({ onClose, open, profile }) {
     jsxs('label', {
       className: 'grid gap-1',
       children: [
-        jsx('span', { className: 'text-[0.6875rem] text-(--ui-text-quaternary)', children: label }),
+        jsx('span', { className: 'text-[0.75rem] text-(--ui-text-quaternary)', children: label }),
         jsx(Input, {
           'aria-label': label,
           onChange: event => setValue(event.target.value),
@@ -15389,7 +15394,7 @@ function RoutinesPane() {
     className: 'flex min-w-0 items-center gap-2 px-3 pt-3 pb-2',
     children: [
       jsx('span', {
-        className: 'grid size-6 shrink-0 place-items-center rounded text-[0.625rem] font-semibold uppercase',
+        className: 'grid size-6 shrink-0 place-items-center rounded text-[0.6875rem] font-semibold uppercase',
         style: { background: profileColorSoft(owner), color: profileColor(owner) },
         children: owner.slice(0, 2)
       }, 'face'),
@@ -15428,7 +15433,7 @@ function RoutinesPane() {
       jsx('div', { className: 'mx-3 border-t border-(--ui-stroke-secondary)' }, 'rule'),
       offline
         ? jsx('div', {
-            className: 'mx-3 mt-2 rounded-md px-2 py-1.5 text-[0.6875rem] text-(--ui-text-tertiary)',
+            className: 'mx-3 mt-2 rounded-md px-2 py-1.5 text-[0.75rem] text-(--ui-text-tertiary)',
             children: t('routinesOffline')
           }, 'offline')
         : null,
@@ -15770,7 +15775,7 @@ function SessionListView({
                 children: [
                   jsx('span', {
                     className:
-                      'shrink-0 text-[0.6875rem] font-semibold uppercase tracking-wider text-(--ui-text-quaternary)',
+                      'shrink-0 text-[0.75rem] font-semibold uppercase tracking-wider text-(--ui-text-quaternary)',
                     children: searchKind
                       ? t('viewSearch')
                       : archived
@@ -15780,7 +15785,7 @@ function SessionListView({
                           : t('viewAll')
                   }),
                   jsx('span', {
-                    className: 'min-w-0 truncate text-[0.6875rem] text-(--ui-text-quaternary)',
+                    className: 'min-w-0 truncate text-[0.75rem] text-(--ui-text-quaternary)',
                     children: searchKind ? `“${needle}” · ${profile}` : profile
                   })
                 ]
@@ -15789,7 +15794,7 @@ function SessionListView({
             ),
             sessions.length
               ? jsx('span', {
-                  className: 'shrink-0 text-[0.6875rem] text-(--ui-text-quaternary)',
+                  className: 'shrink-0 text-[0.75rem] text-(--ui-text-quaternary)',
                   children: `${sessions.length} ${t('viewSessions')}`
                 })
               : null,
@@ -15885,7 +15890,7 @@ function ArchiveCutBar({ count, onCancel, onRun, profile, busy, t }) {
         'mx-2.5 mb-1.5 flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-md border border-(--ui-stroke-secondary) bg-(--ui-bg-secondary) px-2 py-1.5',
       children: [
         jsx('span', {
-          className: 'min-w-0 truncate text-[0.6875rem] text-(--ui-text-tertiary)',
+          className: 'min-w-0 truncate text-[0.75rem] text-(--ui-text-tertiary)',
           children: t('archiveUpToAsk', count)
         }, 'ask'),
         jsxs('div', {
@@ -16374,7 +16379,7 @@ function EditFolderDialog({ onClose, open, section }) {
             className: 'grid gap-1.5',
             children: [
               jsx('span', {
-                className: 'text-[0.625rem] font-semibold uppercase tracking-wider text-(--ui-text-quaternary)',
+                className: 'text-[0.6875rem] font-semibold uppercase tracking-wider text-(--ui-text-quaternary)',
                 children: 'Icon'
               }),
               jsxs('div', {
@@ -16526,7 +16531,7 @@ function EditFolderDialog({ onClose, open, section }) {
             className: 'grid gap-1.5',
             children: [
               jsx('span', {
-                className: 'text-[0.625rem] font-semibold uppercase tracking-wider text-(--ui-text-quaternary)',
+                className: 'text-[0.6875rem] font-semibold uppercase tracking-wider text-(--ui-text-quaternary)',
                 children: 'Background'
               }),
               jsx(ColorSwatches, {
@@ -17447,7 +17452,7 @@ function MessengerPane() {
                     ),
                 !block.collapsed && !block.rows.length
                   ? jsx('div', {
-                      className: 'px-2 py-1 pl-4 text-[0.6875rem] text-(--ui-text-quaternary)',
+                      className: 'px-2 py-1 pl-4 text-[0.75rem] text-(--ui-text-quaternary)',
                       children: t('groupEmpty')
                     })
                   : null
@@ -17778,7 +17783,7 @@ function MessengerPane() {
             // body: without this the filtered list reads as "loading" forever.
             nothingInProfile
               ? jsx('div', {
-                  className: 'min-w-0 px-2.5 py-1 text-[0.6875rem] text-(--ui-text-quaternary)',
+                  className: 'min-w-0 px-2.5 py-1 text-[0.75rem] text-(--ui-text-quaternary)',
                   'data-profile-filter-empty': railProfile,
                   // An empty list is an ANSWER, and it must say WHICH one: "read
                   // zero" and "the read failed" look identical on screen and send
@@ -17924,7 +17929,7 @@ function MessengerPane() {
             // JSON payload has no break opportunities and would otherwise widen
             // the list's grid track — the pane's own width, moved by the thing
             // measuring it.
-            className: 'min-w-0 break-all px-2 py-1 text-[0.6875rem] text-(--ui-text-quaternary)',
+            className: 'min-w-0 break-all px-2 py-1 text-[0.75rem] text-(--ui-text-quaternary)',
             style: { overflowWrap: 'anywhere' },
             children: trace || 'dnd trace armed (v2) — grab a grip'
           })
@@ -18014,7 +18019,7 @@ function MessengerPane() {
       }),
       searching && deep.isFetching
         ? jsx('div', {
-            className: 'px-2.5 pb-1 text-[0.6875rem] text-(--ui-text-quaternary)',
+            className: 'px-2.5 pb-1 text-[0.75rem] text-(--ui-text-quaternary)',
             children: t('searching')
           })
         : null,
@@ -18024,7 +18029,7 @@ function MessengerPane() {
       // screen — which is why "search is not working" was undiagnosable.
       searching && (health?.unavailable || health?.failed?.length)
         ? jsx('div', {
-            className: 'min-w-0 truncate px-2.5 pb-1 text-[0.6875rem] text-(--ui-text-quaternary)',
+            className: 'min-w-0 truncate px-2.5 pb-1 text-[0.75rem] text-(--ui-text-quaternary)',
             'data-search-health': health?.unavailable ? 'unavailable' : 'failed',
             title: (health?.failed || []).join(', '),
             children: health?.unavailable
@@ -18034,7 +18039,7 @@ function MessengerPane() {
         : null,
       noHits
         ? jsx('div', {
-            className: 'min-w-0 truncate px-2.5 pb-1 text-[0.6875rem] text-(--ui-text-quaternary)',
+            className: 'min-w-0 truncate px-2.5 pb-1 text-[0.75rem] text-(--ui-text-quaternary)',
             'data-search-empty': needle,
             children: `${t('searchNothing')} “${needle}”`
           })
@@ -18048,7 +18053,7 @@ function MessengerPane() {
               'aria-hidden': 'true',
               'data-drag-ghost': String(drag.kind || ''),
               className:
-                'pointer-events-none fixed z-50 max-w-56 truncate rounded-md bg-(--ui-bg-primary) px-2 py-1 text-[0.6875rem] opacity-90 shadow-lg ring-1 ring-(--ui-stroke-tertiary)',
+                'pointer-events-none fixed z-50 max-w-56 truncate rounded-md bg-(--ui-bg-primary) px-2 py-1 text-[0.75rem] opacity-90 shadow-lg ring-1 ring-(--ui-stroke-tertiary)',
               style: { left: dragPoint.x + 12, top: dragPoint.y + 8 },
               children: drag.title || drag.name || drag.profile || 'Moving…'
             },
@@ -18174,7 +18179,7 @@ function PersonaeStatusButton() {
 
   return jsxs('button', {
     className:
-      'inline-flex h-full items-center gap-1 rounded-none px-1.5 text-[0.6875rem] tabular-nums transition-colors text-(--ui-text-tertiary) hover:bg-(--chrome-action-hover) hover:text-foreground',
+      'inline-flex h-full items-center gap-1 rounded-none px-1.5 text-[0.75rem] tabular-nums transition-colors text-(--ui-text-tertiary) hover:bg-(--chrome-action-hover) hover:text-foreground',
     onClick: () => revealRosterPane(t),
     title: t('rosterBesideChat'),
     type: 'button',

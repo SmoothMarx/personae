@@ -1,6 +1,6 @@
 {
   "name": "hermes-plugin-personae",
-  "version": "2.16.0",
+  "version": "2.17.0",
   "private": true,
   "description": "Personae - a Hermes Desktop plugin: a messenger-style roster of your profiles and their sessions, with Perso (one flat activity-ordered list of everything) one button away.",
   "type": "module",
