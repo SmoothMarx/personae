@@ -403,12 +403,13 @@ check(
   pane.data?.placement === 'left' &&
     pane.data?.width === '280px' &&
     pane.data?.minWidth === '200px' &&
-    // A `placement: 'left'` pane is always allowed to GROUP with the sessions zone,
-    // which makes it a tab that vanishes when the user clicks Chats. The declared
-    // dock anchor is tried first, so this hint is what keeps the roster beside the
-    // sidebar instead of inside it.
-    pane.data?.dock?.pane === 'sessions' &&
-    pane.data?.dock?.pos === 'right',
+    // The dock anchor must be `workspace`, not `sessions`: anchored to the
+    // sidebar, the roster lives inside the LEFT ZONE, and the rail's Chats button
+    // (`toggleSidebarOpen`) hides the whole zone — column and all. Anchored to
+    // `workspace` its group is a SIBLING of the sidebar, so collapsing Chats
+    // leaves the roster standing.
+    pane.data?.dock?.pane === 'workspace' &&
+    pane.data?.dock?.pos === 'left',
   JSON.stringify(pane.data)
 )
 check(

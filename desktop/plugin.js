@@ -564,7 +564,7 @@ const AVATAR_ROW_SIZE = 20
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.18.2'
+const BUILD = '2.18.3'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 13
@@ -18496,20 +18496,26 @@ export default {
     // The pane itself. `hideOnly` chrome: no ✕ on the tab, and the zone menu /
     // ⌘K show-or-hide it; deactivating the plug-in is how it goes for good.
     //
-    // `dock: { pane: 'sessions', pos: 'right' }` is what makes it a COLUMN rather
-    // than a tab beside Chats. Adoption tries a declared dock anchor BEFORE the
-    // placement group, and `allowsGroup()` answers true for any `placement: 'left'`
-    // pane — which is why a left placement always ends up as a tab in the sessions
-    // group and disappears the moment the user clicks Chats (Pedro, 2026-12-10).
-    // Docked to the right of `sessions`, it gets its own group between the sidebar
-    // and the chat, and stays there. `placement: 'left'` is kept as the fallback
-    // for a shell whose layout has no `sessions` pane to anchor to.
+    // `dock: { pane: 'workspace', pos: 'left' }` is what makes it a COLUMN that the
+    // sidebar toggle cannot take down. Two failures led here (Pedro, 2026-12-10):
+    //
+    //   * as a `placement: 'left'` pane it became a TAB in the sessions group —
+    //     `allowsGroup()` answers true for that placement, and adoption tries the
+    //     declared dock anchor first; a tab in that zone disappears whenever the
+    //     chat list is the active pane;
+    //   * docked to the right of `sessions` it was a column at last, but still
+    //     inside the LEFT ZONE, so the rail's Chats button (`toggleSidebarOpen`,
+    //     the whole sidebar) took it down with the chat list.
+    //
+    // Anchored to `workspace`, the roster's group is a sibling of the sidebar
+    // rather than a tenant of it: collapsing Chats hides Chats only. `placement:
+    // 'left'` stays as the fallback for a layout with no `workspace` pane.
     ctx.register({
       id: 'pane',
       area: 'panes',
       title: 'Personae',
       data: {
-        dock: { pane: 'sessions', pos: 'right' },
+        dock: { pane: 'workspace', pos: 'left' },
         hideOnly: true,
         minWidth: MIN_PANE_WIDTH,
         placement: 'left',
