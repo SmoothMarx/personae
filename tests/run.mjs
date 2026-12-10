@@ -399,8 +399,16 @@ check(
   contributions.filter(c => c.area === 'panes').map(c => c.id).join(', ')
 )
 check(
-  'placement is left / 280px, with a 200px floor',
-  pane.data?.placement === 'left' && pane.data?.width === '280px' && pane.data?.minWidth === '200px',
+  'placement is left / 280px, with a 200px floor — and docked right of sessions so it is a COLUMN',
+  pane.data?.placement === 'left' &&
+    pane.data?.width === '280px' &&
+    pane.data?.minWidth === '200px' &&
+    // A `placement: 'left'` pane is always allowed to GROUP with the sessions zone,
+    // which makes it a tab that vanishes when the user clicks Chats. The declared
+    // dock anchor is tried first, so this hint is what keeps the roster beside the
+    // sidebar instead of inside it.
+    pane.data?.dock?.pane === 'sessions' &&
+    pane.data?.dock?.pos === 'right',
   JSON.stringify(pane.data)
 )
 check(
