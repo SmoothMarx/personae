@@ -120,10 +120,10 @@ import {
   EmptyState,
   ErrorState,
   Input,
+  KEYBINDS_AREA,
+  PALETTE_AREA,
   PROFILE_SWATCHES,
-  ROUTES_AREA,
   RowButton,
-  SIDEBAR_NAV_AREA,
   SearchField,
   SessionStatusDot,
   SidebarRowLead,
@@ -424,9 +424,6 @@ function blockText(node, separator) {
  *  saved prefs across — see the constants below for what deliberately KEEPS
  *  the old spelling. */
 const ID = 'personae'
-/** This plugin's own workspace page. One segment, no params; not a core path
- *  (`APP_ROUTES`, desktop src/app/routes.ts), so the registry can claim it. */
-const PAGE_PATH = '/personae'
 
 /** The app's own roster cadence (`profile_roster_cache.py`: "polls every 5s"). */
 const POLL_MS = 5000
@@ -565,7 +562,7 @@ const AVATAR_ROW_SIZE = 17
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.15.0'
+const BUILD = '2.15.1'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 14
@@ -18097,25 +18094,6 @@ function migrateLegacyStorage() {
   return copied
 }
 
-/**
- * The page form of the roster — the same component, in the workspace page's box.
- *
- * The pane (`panes`, placement left) is unchanged and still the 280px column
- * beside the chat; this is the wide one, reached from the rail. Both render
- * `MessengerPane`, so a verb added to one is a verb in both.
- *
- * `h-full` on the root is load-bearing: a contributed page is handed a block
- * box with a definite height, and a `flex-1 min-h-0` root collapses to its
- * content (desktop-plugin-sdk.md, page sizing).
- */
-function PersonaePage() {
-  return jsx('div', {
-    className: 'flex h-full min-h-0 min-w-0 flex-col',
-    'data-personae-page': '',
-    children: jsx(MessengerPane, {})
-  })
-}
-
 export default {
   id: ID, // must match the folder name
   // The plugin's display name. It was 'Perso' while the flat list was a plugin
@@ -18168,6 +18146,8 @@ export default {
         noSessions: 'Without sessions',
         older: 'Older',
         paneTitle: 'Personae',
+        rosterBesideChat: 'Personae: roster beside chat',
+        paneHint: 'Personae sits in the left column beside the chat — open it from the tab strip.',
         // The flat list's profile rail (the avatar column that narrows the list
         // to one profile, with "All" on top).
         profileRail: 'Filter by profile',
@@ -18325,33 +18305,67 @@ export default {
     // (Perso) is the same pane one press over — the toolbar's view button — so
     // it needs no tab of its own. the user, 2026-11-30: "change the view between
     // personae and perso"; a second tab could only ever redraw this one.
-    // ── The 1.0 destination ─────────────────────────────────────────────────
-    // One way in from outside: a sidebar nav row in the classic shell, a button
-    // on the redesign's 60px rail (the label is its tooltip, it lights on this
-    // path and its sub-routes, right-click opens Settings ▸ Plugins). No count
-    // or dot can ride that row — `SidebarNavContribution` is
-    // `{codicon,label,path,tier?}` and the rail maps it to `{id,label,route,icon}`;
-    // state lives in the page, and in core's unread store for the sidebar's own
-    // dots. Deliberate, not a gap (Pedro, 2026-12-10: no core PR for a rail dot).
-    ctx.register({
-      id: 'page',
-      area: ROUTES_AREA,
-      title: 'Personae',
-      data: { path: PAGE_PATH },
-      render: () => jsx(PersonaePage, {})
-    })
+    // ── The way in: the roster BESIDE the chat ──────────────────────────────
+    // Not a page. A 1.0 `routes` page is painted OVER the chat (SDK doc, "Two
+    // shells") and the SDK exports no transcript and no composer — `openSession`
+    // only navigates, `PluginOpenSessionOptions` has no split/tile option — so a
+    // page can never show the conversation. The only surface that shares the
+    // window with a chat is a PANE, which this plugin already contributes, and
+    // `host.revealPane` is the sanctioned verb for an explicit user action
+    // (sdk/index.ts:1273) on the contribution-scoped id `<plugin>:<pane>`
+    // (Pedro, 2026-12-10: "C").
+    const revealRoster = () => {
+      if (typeof host.revealPane === 'function') {
+        host.revealPane(`${ID}:pane`)
 
-    ctx.register({
-      id: 'nav',
-      area: SIDEBAR_NAV_AREA,
-      // After the core rows (Capabilities 10s / Artifacts / Routines); the user
-      // can move or hide it anyway — `sidebarNav.prefs` owns that, not us.
-      order: 40,
-      data: { codicon: 'organization', label: 'Personae', path: PAGE_PATH }
-    })
+        return
+      }
 
-    // The pane is NOT retired (Pedro, 2026-12-10): the 280px column beside the
-    // chat stays the narrow truth, the page is the wide one.
+      // An older desktop has no reveal verb. The pane is registered and adopted
+      // on its own there, so say where it is instead of pretending it opened.
+      host.notify?.({ kind: 'info', message: ctx.i18n.t('paneHint') })
+    }
+
+    // ONE action id in two areas — the palette row points back at it, so ⌘K
+    // shows the live combo. ⌘⌥P / Ctrl+Alt+P: core uses ⌥ only for its
+    // `mod+alt+1…9` profile slots and Kanban has taken ⌘⌥N, so mod+alt+<letter>
+    // is the free namespace a plugin command can own.
+    const revealRows = [
+      {
+        id: 'reveal',
+        area: PALETTE_AREA,
+        data: {
+          id: 'personae.revealRoster',
+          action: 'personae.revealRoster',
+          keywords: ['personae', 'perso', 'roster', 'profiles', 'sessions', 'beside chat'],
+          label: ctx.i18n.t('rosterBesideChat'),
+          run: revealRoster
+        }
+      },
+      {
+        id: 'reveal',
+        area: KEYBINDS_AREA,
+        data: {
+          id: 'personae.revealRoster',
+          category: 'view',
+          defaults: ['mod+alt+p'],
+          label: ctx.i18n.t('rosterBesideChat'),
+          run: revealRoster
+        }
+      }
+    ]
+
+    // `registerMany` when the host has it, two calls when it does not: a plugin
+    // that feature-detects one door and silently loses a register to the other
+    // is a plugin with no keybind on an older desktop.
+    if (typeof ctx.registerMany === 'function') {
+      ctx.registerMany(revealRows)
+    } else {
+      revealRows.forEach(row => ctx.register(row))
+    }
+
+    // The pane itself. `hideOnly` chrome: no ✕ on the tab, and the zone menu /
+    // ⌘K show-or-hide it; deactivating the plug-in is how it goes for good.
     ctx.register({
       id: 'pane',
       area: 'panes',

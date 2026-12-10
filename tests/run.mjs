@@ -186,7 +186,17 @@ const ctx = {
 
     return { ok: true }
   },
-  i18n: { register: bundle => Object.assign(h.i18n, bundle.en) },
+  // `t` is the SDK's own door (the real ctx.i18n has it; Kanban labels its rows
+  // with it at register time). A stub without it fails the plugin at REGISTER,
+  // which is a harness bug wearing a plugin bug's clothes.
+  i18n: {
+    register: bundle => Object.assign(h.i18n, bundle.en),
+    t: (key, ...args) => {
+      const value = h.i18n[key]
+
+      return typeof value === 'function' ? value(...args) : (value ?? key)
+    }
+  },
   register: c => contributions.push(c),
   storage: {
     get: (key, fallback) => (key in h.storage ? h.storage[key] : fallback),
@@ -256,56 +266,53 @@ plugin.register(ctx)
 
 check('plugin id is the folder name', plugin.id === 'personae', `got ${plugin.id}`)
 check(
-  'five contributions: the 1.0 page + its rail row, ONE pane carrying both views, Scheduled jobs, and the chat-empty hero',
+  'five contributions: the reveal command in two areas, ONE pane carrying both views, Scheduled jobs, and the chat-empty hero',
   contributions.length === 5 &&
     contributions.filter(c => c.area === 'panes').length === 2 &&
     contributions.some(c => c.area === 'chat.empty'),
   contributions.map(c => `${c.id}:${c.area}`).join(', ')
 )
 
-// ── 1b. the 1.0 destination ─────────────────────────────────────────────────
-// The page and its nav row are what make the plugin reachable from the classic
-// sidebar and from the redesign's 60px rail. They are DATA + one render: a wrong
-// path here is a dead button, and the rail lights nothing.
+// ── 1b. the way in: the roster BESIDE the chat ──────────────────────────────
+// A 1.0 page is painted over the chat and the SDK exports no transcript and no
+// composer, so the page can never show the conversation (Pedro, 2026-12-10). The
+// door is the pane, revealed by one command that the palette and a keybind
+// share. If this block is green, the roster can be brought beside a chat.
 
-const page = contributions.find(c => c.id === 'page') || {}
-const nav = contributions.find(c => c.id === 'nav') || {}
+const palette = contributions.find(c => c.area === 'palette') || {}
+const keybind = contributions.find(c => c.area === 'keybinds') || {}
 
 check(
-  'a page contribution mounts at /personae',
-  page.area === 'routes' && page.data?.path === '/personae',
-  `${page.area} ${JSON.stringify(page.data)}`
-)
-check('the page carries the plugin name into the tab', page.title === 'Personae', `got ${page.title}`)
-check(
-  'the rail row navigates to that same page',
-  nav.area === 'sidebar.nav' && nav.data?.path === page.data?.path,
-  JSON.stringify(nav.data)
+  'no route and no sidebar row: the pane is the surface, not a page',
+  !contributions.some(c => c.area === 'routes' || c.area === 'sidebar.nav'),
+  contributions.map(c => c.area).join(', ')
 )
 check(
-  'the rail row is labelled, and drawn with a glyph the font ships',
-  nav.data?.label === 'Personae' && nav.data?.codicon === 'organization',
-  JSON.stringify(nav.data)
-)
-
-// The page is a SECOND mount of the same pane, so it asks its own queries.
-// Snapshot the counter around it: the "exactly one search query" check below
-// counts THIS mount's hooks, and a page render must not look like a second
-// search hook per profile.
-const queriesBeforePage = h.queries.length
-const pageMarkup = page.render ? renderToStaticMarkup(page.render()) : ''
-
-h.queries.length = queriesBeforePage
-
-check(
-  'the page is a full-height box around the pane (a flex-1 root would collapse)',
-  pageMarkup.includes('data-personae-page') && pageMarkup.includes('flex h-full min-h-0 min-w-0 flex-col'),
-  pageMarkup.slice(0, 120)
+  'the palette row and the keybind are one action id, so ⌘K shows the live combo',
+  palette.data?.id && palette.data.id === keybind.data?.id && palette.data.action === palette.data.id,
+  `${palette.data?.id} / ${palette.data?.action} / ${keybind.data?.id}`
 )
 check(
-  '…and the pane inside it is the same component the tab draws',
-  pageMarkup.includes('data-slot="skeleton"'),
-  pageMarkup.slice(0, 120)
+  'the command is labelled for what it does',
+  palette.data?.label === 'Personae: roster beside chat' && keybind.data?.label === palette.data?.label,
+  `${palette.data?.label} / ${keybind.data?.label}`
+)
+check(
+  'the keybind defaults to mod+alt+p (core owns mod+alt+1…9, Kanban took mod+alt+n)',
+  keybind.data?.defaults?.length === 1 && keybind.data.defaults[0] === 'mod+alt+p',
+  JSON.stringify(keybind.data?.defaults)
+)
+
+// RUN it. The verb's whole contract is "the pane the plugin ALREADY registers
+// comes back", so the check names that exact contribution-scoped id.
+const revealedBeforeReveal = h.revealed.length
+
+palette.data?.run?.()
+
+check(
+  'running it reveals THIS plugin\'s pane (personae:pane), not a page and not a new tab',
+  h.revealed.slice(revealedBeforeReveal).join(',') === 'personae:pane',
+  h.revealed.slice(revealedBeforeReveal).join(',') || 'nothing revealed'
 )
 
 const pane = contributions.find(c => c.id === 'pane') || {}

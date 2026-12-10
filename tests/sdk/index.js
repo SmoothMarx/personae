@@ -285,6 +285,12 @@ export const CHAT_EMPTY_AREA = 'chat.empty'
  *  src/app/routes.ts:100). Core reserves the path like its own routes. */
 export const ROUTES_AREA = 'routes'
 
+/** `palette` — a ⌘K command row (`{id,label,run,keywords?,action?}`). */
+export const PALETTE_AREA = 'palette'
+
+/** `keybinds` — a rebindable command (`{id,label,defaults,category,run}`). */
+export const KEYBINDS_AREA = 'keybinds'
+
 /** `sidebar.nav` — one nav row in the sidebar (`{codicon,label,path,tier?}`),
  *  which the redesign paints as a button on its 60px rail (routes.ts:140). */
 export const SIDEBAR_NAV_AREA = 'sidebar.nav'
