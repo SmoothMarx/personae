@@ -121,7 +121,9 @@ import {
   ErrorState,
   Input,
   PROFILE_SWATCHES,
+  ROUTES_AREA,
   RowButton,
+  SIDEBAR_NAV_AREA,
   SearchField,
   SessionStatusDot,
   SidebarRowLead,
@@ -422,6 +424,9 @@ function blockText(node, separator) {
  *  saved prefs across — see the constants below for what deliberately KEEPS
  *  the old spelling. */
 const ID = 'personae'
+/** This plugin's own workspace page. One segment, no params; not a core path
+ *  (`APP_ROUTES`, desktop src/app/routes.ts), so the registry can claim it. */
+const PAGE_PATH = '/personae'
 
 /** The app's own roster cadence (`profile_roster_cache.py`: "polls every 5s"). */
 const POLL_MS = 5000
@@ -560,7 +565,7 @@ const AVATAR_ROW_SIZE = 17
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.14.6'
+const BUILD = '2.15.0'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 14
@@ -18092,6 +18097,25 @@ function migrateLegacyStorage() {
   return copied
 }
 
+/**
+ * The page form of the roster — the same component, in the workspace page's box.
+ *
+ * The pane (`panes`, placement left) is unchanged and still the 280px column
+ * beside the chat; this is the wide one, reached from the rail. Both render
+ * `MessengerPane`, so a verb added to one is a verb in both.
+ *
+ * `h-full` on the root is load-bearing: a contributed page is handed a block
+ * box with a definite height, and a `flex-1 min-h-0` root collapses to its
+ * content (desktop-plugin-sdk.md, page sizing).
+ */
+function PersonaePage() {
+  return jsx('div', {
+    className: 'flex h-full min-h-0 min-w-0 flex-col',
+    'data-personae-page': '',
+    children: jsx(MessengerPane, {})
+  })
+}
+
 export default {
   id: ID, // must match the folder name
   // The plugin's display name. It was 'Perso' while the flat list was a plugin
@@ -18301,6 +18325,33 @@ export default {
     // (Perso) is the same pane one press over — the toolbar's view button — so
     // it needs no tab of its own. the user, 2026-11-30: "change the view between
     // personae and perso"; a second tab could only ever redraw this one.
+    // ── The 1.0 destination ─────────────────────────────────────────────────
+    // One way in from outside: a sidebar nav row in the classic shell, a button
+    // on the redesign's 60px rail (the label is its tooltip, it lights on this
+    // path and its sub-routes, right-click opens Settings ▸ Plugins). No count
+    // or dot can ride that row — `SidebarNavContribution` is
+    // `{codicon,label,path,tier?}` and the rail maps it to `{id,label,route,icon}`;
+    // state lives in the page, and in core's unread store for the sidebar's own
+    // dots. Deliberate, not a gap (Pedro, 2026-12-10: no core PR for a rail dot).
+    ctx.register({
+      id: 'page',
+      area: ROUTES_AREA,
+      title: 'Personae',
+      data: { path: PAGE_PATH },
+      render: () => jsx(PersonaePage, {})
+    })
+
+    ctx.register({
+      id: 'nav',
+      area: SIDEBAR_NAV_AREA,
+      // After the core rows (Capabilities 10s / Artifacts / Routines); the user
+      // can move or hide it anyway — `sidebarNav.prefs` owns that, not us.
+      order: 40,
+      data: { codicon: 'organization', label: 'Personae', path: PAGE_PATH }
+    })
+
+    // The pane is NOT retired (Pedro, 2026-12-10): the 280px column beside the
+    // chat stays the narrow truth, the page is the wide one.
     ctx.register({
       id: 'pane',
       area: 'panes',

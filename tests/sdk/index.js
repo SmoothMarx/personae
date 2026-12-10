@@ -202,6 +202,13 @@ export const host = {
 
     h.revealed = [...h.revealed, id]
   },
+  /** `host.navigate(path)` — the SDK's door to a route. Recorded so a test can
+   *  prove a verb navigates to the PAGE the plugin actually registered. */
+  navigate(path) {
+    const h = harness()
+
+    h.navigations = [...(h.navigations || []), path]
+  },
   notifyError(payload) {
     const h = harness()
 
@@ -273,6 +280,14 @@ export function Button({ children, className, onClick, size, variant, ...props }
 /** `chat.empty` — the empty transcript's contribution area (core mounts every
  *  registration and each answers for itself). */
 export const CHAT_EMPTY_AREA = 'chat.empty'
+
+/** `routes` — a full workspace page mounted at `data.path` (apps/desktop
+ *  src/app/routes.ts:100). Core reserves the path like its own routes. */
+export const ROUTES_AREA = 'routes'
+
+/** `sidebar.nav` — one nav row in the sidebar (`{codicon,label,path,tier?}`),
+ *  which the redesign paints as a button on its 60px rail (routes.ts:140). */
+export const SIDEBAR_NAV_AREA = 'sidebar.nav'
 
 /** Core's own lettering over the empty chat. A marker is enough: the plugin's
  *  contract is "draw this text", not the font it uses. */

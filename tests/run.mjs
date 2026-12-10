@@ -256,11 +256,56 @@ plugin.register(ctx)
 
 check('plugin id is the folder name', plugin.id === 'personae', `got ${plugin.id}`)
 check(
-  'three contributions: ONE pane carrying both views, Scheduled jobs, and the chat-empty hero',
-  contributions.length === 3 &&
+  'five contributions: the 1.0 page + its rail row, ONE pane carrying both views, Scheduled jobs, and the chat-empty hero',
+  contributions.length === 5 &&
     contributions.filter(c => c.area === 'panes').length === 2 &&
     contributions.some(c => c.area === 'chat.empty'),
   contributions.map(c => `${c.id}:${c.area}`).join(', ')
+)
+
+// ── 1b. the 1.0 destination ─────────────────────────────────────────────────
+// The page and its nav row are what make the plugin reachable from the classic
+// sidebar and from the redesign's 60px rail. They are DATA + one render: a wrong
+// path here is a dead button, and the rail lights nothing.
+
+const page = contributions.find(c => c.id === 'page') || {}
+const nav = contributions.find(c => c.id === 'nav') || {}
+
+check(
+  'a page contribution mounts at /personae',
+  page.area === 'routes' && page.data?.path === '/personae',
+  `${page.area} ${JSON.stringify(page.data)}`
+)
+check('the page carries the plugin name into the tab', page.title === 'Personae', `got ${page.title}`)
+check(
+  'the rail row navigates to that same page',
+  nav.area === 'sidebar.nav' && nav.data?.path === page.data?.path,
+  JSON.stringify(nav.data)
+)
+check(
+  'the rail row is labelled, and drawn with a glyph the font ships',
+  nav.data?.label === 'Personae' && nav.data?.codicon === 'organization',
+  JSON.stringify(nav.data)
+)
+
+// The page is a SECOND mount of the same pane, so it asks its own queries.
+// Snapshot the counter around it: the "exactly one search query" check below
+// counts THIS mount's hooks, and a page render must not look like a second
+// search hook per profile.
+const queriesBeforePage = h.queries.length
+const pageMarkup = page.render ? renderToStaticMarkup(page.render()) : ''
+
+h.queries.length = queriesBeforePage
+
+check(
+  'the page is a full-height box around the pane (a flex-1 root would collapse)',
+  pageMarkup.includes('data-personae-page') && pageMarkup.includes('flex h-full min-h-0 min-w-0 flex-col'),
+  pageMarkup.slice(0, 120)
+)
+check(
+  '…and the pane inside it is the same component the tab draws',
+  pageMarkup.includes('data-slot="skeleton"'),
+  pageMarkup.slice(0, 120)
 )
 
 const pane = contributions.find(c => c.id === 'pane') || {}
