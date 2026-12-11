@@ -298,7 +298,7 @@ const palette = contributions.find(c => c.area === 'palette') || {}
 const keybind = contributions.find(c => c.area === 'keybinds') || {}
 
 check(
-  'the sidebar row exists, and the route behind it is a HOP, not a page',
+  'the sidebar row opens a real PAGE: profile rail + session list, no chat claimed',
   (() => {
     const nav = contributions.find(c => c.area === 'sidebar.nav')
     const route = contributions.find(c => c.area === 'routes')
@@ -313,18 +313,20 @@ check(
       return false
     }
 
-    // ...and the route must paint NOTHING. A page here would cover the chat
-    // (1.0 routes render in the workspace pane), which is the whole reason the
-    // surface is a pane. The component has to reveal and step back instead.
+    // ...and the route must be the PAGE that shows what the column shows: the
+    // roster body (rail + sessions) in its own column, an empty panel beside it.
+    // It must NOT bounce back (the 2.18.4 hop) — a row that navigates and leaves
+    // is a row that does nothing on a layout where the column is already down.
     const src = readFileSync(new URL('./plugin.js', import.meta.url), 'utf8')
-    const hop = src.slice(src.indexOf('function RosterHop'), src.indexOf('function RosterHop') + 1600)
+    const start = src.indexOf('function PersonaePage')
+    const page = start < 0 ? '' : src.slice(start, start + 2400)
 
     return (
-      // the component PARKS on null: the row must not paint a page over the chat
-      hop.includes('return null') &&
-      hop.includes('useLayoutEffect') &&
-      hop.includes('host.revealPane(`${ID}:pane`)') &&
-      hop.includes('window.history.back()')
+      page.length > 0 &&
+      page.includes("'data-personae-page'") &&
+      page.includes('jsx(MessengerPane, {})') &&
+      !page.includes('history.back()') &&
+      !src.includes('function RosterHop')
     )
   })(),
   contributions.filter(c => c.area === 'routes' || c.area === 'sidebar.nav').map(c => `${c.id}:${c.data?.path}`).join(', ')

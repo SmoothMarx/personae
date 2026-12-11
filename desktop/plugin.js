@@ -148,7 +148,7 @@ import {
   useQuery,
   useValue
 } from '@hermes/plugin-sdk'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { jsx, jsxs } from 'react/jsx-runtime'
 
 // ── BEGIN vendored markdown-text.js (sha256 d68979838c656d2d0e570495e815c088d3e7cd7f59ded38193a9f8f6cdc1a0da) — edit shared/markdown-text.js, then run scripts/vendor-markdown-text.sh ──
@@ -566,7 +566,7 @@ const AVATAR_ROW_SIZE = 20
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.18.4'
+const BUILD = '2.19.0'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 13
@@ -16588,10 +16588,10 @@ function MessengerPane() {
   const sessionOrderState = useValue($sessionOrder)
   const view = useValue($listView)
   const toasts = useValue($activityToasts)
-  // PINS are the app's store, not ours, and the plugin API has no read verb for
-  // them: the pane reads the same persisted key the sidebar's own atom writes, on
-  // mount, on every storage event (a second window's pin) and on a slow tick (a
-  // pin set in the sidebar of THIS window).
+  // PINS are WRITE-ONLY in the plugin API (`host.sessions.pin`), and the shell's
+  // own persisted preferences are private to the shell — a catalog review refuses
+  // a plugin that reads them. So `readPinnedIds` answers from this pane's own
+  // record, refreshed on mount, on a storage event and on a slow tick.
   useEffect(() => {
     const refresh = () => $pinnedIds.set(readPinnedIds())
 
@@ -18156,47 +18156,72 @@ function revealRosterPane(t) {
   return false
 }
 
-/** The route behind the sidebar row — a HOP, not a page.
+/** THE PERSONAE PAGE — the roster as a DESTINATION, opened from the sidebar row.
  *
- *  `sidebar.nav` can only navigate: its payload is `{ codicon, label, path }`
- *  (`routes.ts:143`) and the sidebar renders each row as a link to that path.
- *  There is no `onSelect`, and the rail above it has no contribution area at
- *  all. So the row points here, and here does the two things the row cannot:
- *  reveal the roster pane, and step back to whatever the user was actually
- *  looking at.
+ *  `sidebar.nav` can only navigate (payload `{ codicon, label, path }`, routes.ts:143),
+ *  and a pane cannot be navigated to at all: it lives in the layout tree, so
+ *  "open Personae" from the sidebar always meant "go somewhere and hope the pane
+ *  is there". 2.18.4's hop navigated and stepped straight back, which was honest
+ *  but made the row a no-op on a layout where the column was already down.
  *
- *  Both happen in a LAYOUT effect, i.e. before the browser paints the page the
- *  row just navigated to — the click reads as "open Personae", not as "a page
- *  flashed past". `history.back()` rather than a guessed path: the row pushed an
- *  entry, so going back restores a session, a page, another view — whatever it
- *  replaced — and never invents a destination.
- */
-function RosterHop() {
-  const stepped = useRef(false)
+ *  A `routes` page is addressable — `/personae` — so the row now has a real
+ *  destination. The page shows exactly what the column shows, side by side: the
+ *  profile rail and the session list (both are `MessengerPane`'s own body, drawn
+ *  in a fixed column so the list keeps the width it was tuned for), and an empty
+ *  panel to its right for the conversation the user is about to open.
+ *
+ *  This is NOT the 2.15.0 page that covered the chat: nothing here claims the
+ *  transcript. The pane still exists for roster-beside-chat; this is the other
+ *  door, for "take me to Personae". */
+function PersonaePage() {
+  const roster = useQuery({ queryKey: ROSTER_KEY, queryFn: fetchRoster, staleTime: 5000 })
+  const rows = roster.data || []
+  const profiles = rows.length
 
-  useLayoutEffect(() => {
-    if (stepped.current) {
-      return
-    }
-
-    stepped.current = true
-
-    if (typeof host.revealPane === 'function') {
-      host.revealPane(`${ID}:pane`)
-    }
-
-    try {
-      if (window.history.length > 1) {
-        window.history.back()
-      } else {
-        host.navigate?.('/')
-      }
-    } catch {
-      // a shell with no history still revealed the pane, which is the point
-    }
-  }, [])
-
-  return null
+  return jsxs('div', {
+    'data-personae-page': '',
+    className: 'flex h-full min-h-0 w-full min-w-0',
+    children: [
+      jsx(
+        'div',
+        {
+          className: 'flex h-full min-h-0 min-w-0 shrink-0 flex-col',
+          style: { borderRight: '1px solid var(--ui-border)', width: '360px' },
+          children: jsx(MessengerPane, {})
+        },
+        'column'
+      ),
+      jsxs(
+        'div',
+        {
+          className: 'flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-2 text-center',
+          children: [
+            jsx('div', { className: 'text-muted-foreground', children: jsx(Codicon, { name: 'organization' }) }, 'glyph'),
+            jsxs('div', {
+              className: 'flex flex-col gap-1',
+              children: [
+                // the class check reads a className to the end of its LINE, so
+                // `children:` must not share that line with it
+                jsx(
+                  'div',
+                  {
+                    className: 'text-sm',
+                    children: 'Personae'
+                  },
+                  'title'
+                ),
+                jsx('div', {
+                  className: 'text-xs text-muted-foreground',
+                  children: `${profiles} profiles · pick a profile, then a session`
+                }, 'hint')
+              ]
+            }, 'copy')
+          ]
+        },
+        'rest'
+      )
+    ]
+  })
 }
 
 /** The launchers' glyph: the roster's icon, and how many sessions are waiting.
@@ -18579,7 +18604,7 @@ export default {
       area: ROUTES_AREA,
       title: 'Personae',
       data: { path: '/personae' },
-      render: () => jsx(RosterHop, {})
+      render: () => jsx(PersonaePage, {})
     })
 
     ctx.register({
