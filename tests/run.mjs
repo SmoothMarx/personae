@@ -290,7 +290,7 @@ check(
 
 // ── 1b. the way in: the roster BESIDE the chat ──────────────────────────────
 // A 1.0 page is painted over the chat and the SDK exports no transcript and no
-// composer, so the page can never show the conversation (Pedro, 2026-12-10). The
+// composer, so the page can never show the conversation (the user, 2026-12-10). The
 // door is the pane, revealed by one command that the palette and a keybind
 // share. If this block is green, the roster can be brought beside a chat.
 
@@ -361,7 +361,7 @@ check(
 
 // ── 1c. two click launchers, one action ─────────────────────────────────────
 // The keybind/palette pair is not discoverable enough on its own, so the plugin
-// also offers a titlebar tool and a status-bar item. Pedro picks which one to
+// also offers a titlebar tool and a status-bar item. The user picks which one to
 // keep: both must reveal the SAME pane, and both must show the SAME number, or
 // the two launchers become two opinions.
 

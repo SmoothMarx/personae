@@ -566,7 +566,7 @@ const AVATAR_ROW_SIZE = 20
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.19.0'
+const BUILD = '2.19.1'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 13
@@ -660,7 +660,7 @@ function channelLabel(source) {
 /** Face size on a profile row. 34px is Bots' own (`bot-row.tsx` `BotFace`); this
  *  is that ×1.3, which is what fits the pane at its MINIMUM width (200px, see
  *  `MIN_PANE_WIDTH`) with a name, an age and a chip on one line. It was 52 at
- *  x1.53 and read as a poster beside the redesign's own list (Pedro, 2026-12-10:
+ *  x1.53 and read as a poster beside the redesign's own list (the user, 2026-12-10:
  *  "the original view, personae, is too big ... reduce the profile pictures").
  *  One number drives the row, the skeleton and the fallback chip. */
 const AVATAR_SIZE = 44
@@ -18482,7 +18482,7 @@ export default {
     // window with a chat is a PANE, which this plugin already contributes, and
     // `host.revealPane` is the sanctioned verb for an explicit user action
     // (sdk/index.ts:1273) on the contribution-scoped id `<plugin>:<pane>`
-    // (Pedro, 2026-12-10: "C").
+    // (the user, 2026-12-10: "C").
     const revealRoster = () => revealRosterPane(ctx.i18n.t)
 
     // The roster's number, kept fresh while the plugin is loaded: the launchers
@@ -18500,7 +18500,7 @@ export default {
     }
 
     // Two launchers, same action: the titlebar tool (always visible, one click)
-    // and the status-bar item (the bar Pedro already scans). He picks which one
+    // and the status-bar item (the bar the user already scans). They pick which one
     // to keep — both are live, both show the same number, both reveal the same
     // pane, so removing one later is a one-line delete.
     ctx.register({
@@ -18567,7 +18567,7 @@ export default {
     // ⌘K show-or-hide it; deactivating the plug-in is how it goes for good.
     //
     // `dock: { pane: 'workspace', pos: 'left' }` is what makes it a COLUMN that the
-    // sidebar toggle cannot take down. Two failures led here (Pedro, 2026-12-10):
+    // sidebar toggle cannot take down. Two failures led here (the user, 2026-12-10):
     //
     //   * as a `placement: 'left'` pane it became a TAB in the sessions group —
     //     `allowsGroup()` answers true for that placement, and adoption tries the

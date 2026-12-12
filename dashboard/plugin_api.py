@@ -149,9 +149,9 @@ def _root_home() -> Path:
     """The Hermes home the profiles hang off — never the serving profile's own.
 
     ``get_hermes_home()`` answers with the LAUNCH profile's home, so serving as
-    ``dobbs`` used to build ``<root>/profiles/dobbs/state.db`` for a request that
-    asked for ``default``. Strip the ``profiles/<name>`` tail once and every
-    profile resolves from the same root (2026-12-03).
+    some profile used to build ``<root>/profiles/<that one>/state.db`` for a
+    request that asked for ``default``. Strip the ``profiles/<name>`` tail once
+    and every profile resolves from the same root (2026-12-03).
     """
     from hermes_constants import get_hermes_home
 
