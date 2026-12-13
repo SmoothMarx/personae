@@ -566,7 +566,7 @@ const AVATAR_ROW_SIZE = 20
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.22.0'
+const BUILD = '2.22.1'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 13
@@ -6510,6 +6510,8 @@ async function backendDeleteSession(profile, sessionId) {
 
   const data = await rest('/delete', { method: 'POST', body: { profile, session_id: sessionId } })
 
+  console.error(`[personae][delete] ${profile}/${sessionId} -> ${JSON.stringify(data).slice(0, 300)}`)
+
   if (!data || data.error || data.ok === false) {
     throw new Error(String(data?.error || data?.detail || 'delete refused'))
   }
@@ -6699,6 +6701,17 @@ async function deleteSessionEntry(entry) {
         throw retryError
       }
     }
+  }
+
+  // Proof, not faith: ask the profile's own list once. A delete that answered
+  // success and left the row behind is the failure the user reported (2026-12-13).
+  try {
+    const after = await listAllSessions(profile)
+    const still = (Array.isArray(after) ? after : []).some(row => String(row?.id || '') === sessionId)
+
+    console.error(`[personae][delete] still present after delete: ${still}`)
+  } catch {
+    // a listing hiccup must not turn a successful delete into a failure
   }
 
   // The session is gone from core, so the pane's records of it go too —
