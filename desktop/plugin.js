@@ -566,7 +566,7 @@ const AVATAR_ROW_SIZE = 20
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.21.0'
+const BUILD = '2.21.1'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 13
@@ -10433,7 +10433,21 @@ function ProfileRail({
     setOver(null)
   }
 
-  const beginRailDrag = (event, token) => {
+  //  Drag diagnostics, throttled and temporary: the rail's slide stopped appearing on
+  //  1.0 while the ghost and the fade still worked (the user, 2026-12-13), and the only
+  //  way to tell "no target" from "no gap" is to look at what the drag actually saw.
+  //  Twenty-five lines per app run, then silence — removed once the cause is known.
+  let railDragTraceLeft = 25
+  function railDragTrace(message) {
+    if (railDragTraceLeft <= 0) {
+      return
+    }
+
+    railDragTraceLeft -= 1
+    console.error(`[personae][drag] ${message}`)
+  }
+
+  function beginRailDrag(event, token) {
     if (event.pointerType === 'mouse' && event.button !== 0) {
       return
     }
@@ -10451,12 +10465,20 @@ function ProfileRail({
         heldRef.current = token
         draggedRef.current = true
         setHeld(token)
+        railDragTrace(`armed ${token}`)
       }
 
       setPoint({ x: ev.clientX, y: ev.clientY })
 
       const under = document.elementFromPoint?.(ev.clientX, ev.clientY)
       const target = railDragTarget({ clientY: ev.clientY, token, under })
+
+      railDragTrace(
+        `at ${Math.round(ev.clientX)},${Math.round(ev.clientY)} under=${under?.tagName || '-'}` +
+          `${under?.getAttribute?.('data-rail-item') ? ` item=${under.getAttribute('data-rail-item')}` : ''}` +
+          `${under?.getAttribute?.('data-rail-group') ? ` group=${under.getAttribute('data-rail-group')}` : ''}` +
+          ` target=${target ? JSON.stringify(target) : 'null'}`
+      )
 
       if (target) {
         overRef.current = target
@@ -10613,6 +10635,10 @@ function ProfileRail({
   const visibleSlots = railSlots(blocks)
 
   const gapBeforeName = railGapBefore({ held, order: visibleSlots, over })
+
+  if (held) {
+    railDragTrace(`gap=${gapBeforeName || 'null'} over=${over ? JSON.stringify(over) : 'null'} slots=${visibleSlots.length}`)
+  }
   // The gap is split across BOTH sides of the pointer (the user, 2026-12-01: "would it
   // be possible to animate the top and bottom unselected profiles"): the disc below
   // takes half as margin, the disc above lifts by the other half. Above cannot move
