@@ -470,6 +470,38 @@ check(
     pane.data?.dock?.pos === 'left',
   JSON.stringify(pane.data)
 )
+// ── 1b2. delete has a second door ───────────────────────────────────────────
+// 1.0 answers `unknown method: session.delete` over the gateway protocol a
+// remote desktop client is given, so the pane must be able to fall back — and
+// the backend route it falls back to must exist, be narrow, and never batch.
+check(
+  'delete falls back to the pane backend when the gateway has no session.delete',
+  (() => {
+    const src = readFileSync(new URL('./plugin.js', import.meta.url), 'utf8')
+    const readRepo = rel => {
+      for (const up of ['../', '../../']) {
+        try {
+          return readFileSync(new URL(up + rel, import.meta.url), 'utf8')
+        } catch {}
+      }
+
+      return ''
+    }
+    const api = readRepo('dashboard/plugin_api.py')
+    const wired = /const requestDelete = \(\) =>[\s\S]{0,400}?isUnknownMethod\(error\)[\s\S]{0,200}?backendDeleteSession\(profile, sessionId\)/.test(src)
+
+    return (
+      wired &&
+      src.includes("rest('/delete', { method: 'POST'") &&
+      /unknown method/.test(src) &&
+      /@router\.post\("\/delete"\)/.test(api) &&
+      /sessions", "delete", session_id, "--yes"/.test(api) &&
+      /_PROFILE_NAME\.match\(profile\)/.test(api)
+    )
+  })(),
+  'the gateway verb is gone; without this the row can only be deleted from a terminal'
+)
+
 // ── 1c. the column travels with the chat ────────────────────────────────────
 // Opening a chat used to leave the roster behind: the click navigated, the route
 // changed, and the column the user was reading from simply went away.

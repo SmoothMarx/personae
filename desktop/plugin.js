@@ -566,7 +566,7 @@ const AVATAR_ROW_SIZE = 20
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.21.1'
+const BUILD = '2.22.0'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 13
@@ -604,7 +604,7 @@ const NON_CONVERSATION_SOURCES = new Set([
 const BOT_CHAT_TITLE = 'Bot Chat'
 
 /** The room a dragged PROFILE ROW opens for itself, in px (the roster's rails). */
-const RAIL_MAKE_WAY = 18
+const RAIL_MAKE_WAY = 36
 /** The room a dragged SESSION makes for itself in the list, in px. */
 const SESSION_MAKE_WAY = 12
 
@@ -6470,11 +6470,51 @@ function isNotFound(error) {
   return text.includes('4007') || /not found/i.test(text)
 }
 
+/**
+ * -32601 — the METHOD IS NOT THERE, not "the session refused".
+ *
+ * The 1.0 gateway serves a remote desktop client the `hermes-gateway-v1`
+ * protocol, whose session verbs are the canonical set (`session.mutate`,
+ * `session.prune`, `session.info`…). `session.delete` exists on the local
+ * TUI/CLI surface and answers `unknown method … not available on this Hermes
+ * backend` here (probe, 2026-12-13). That is a MISSING DOOR, and the pane has a
+ * second one: its own backend, which can run the CLI core still ships.
+ */
+function isUnknownMethod(error) {
+  const text = String(error?.message || error || '')
+
+  return /unknown method|-32601|method not found/i.test(text)
+}
+
 /** 4023 = "cannot delete an active session". The one refusal worth retrying. */
 function isRefusedWhileLive(error) {
   const text = String(error?.message || error || '')
 
   return text.includes('4023') || /active session/i.test(text)
+}
+
+/**
+ * Delete through the pane's own backend when the gateway will not.
+ *
+ * `hermes -p <profile> sessions delete <id> --yes` on the host that owns the
+ * store — the same code path the CLI has always used, profile-scoped, one id per
+ * call. Slower than an RPC (it is a process), which is why it is the FALLBACK and
+ * not the first choice.
+ */
+async function backendDeleteSession(profile, sessionId) {
+  const rest = ctxRef?.rest
+
+  if (typeof rest !== 'function') {
+    throw new Error('delete needs the pane backend, which is not mounted')
+  }
+
+  const data = await rest('/delete', { method: 'POST', body: { profile, session_id: sessionId } })
+
+  if (!data || data.error || data.ok === false) {
+    throw new Error(String(data?.error || data?.detail || 'delete refused'))
+  }
+
+  return true
 }
 
 /** Live rows, so a delete can find a runtime id the row never knew. An absent
@@ -6626,8 +6666,17 @@ async function deleteSessionEntry(entry) {
 
   await closeSessionForDelete(profile, { live: await liveSessionRows(), openId, storedId: sessionId })
 
+  const requestDelete = () =>
+    host.request('session.delete', { profile, session_id: sessionId }).catch(error => {
+      if (isUnknownMethod(error)) {
+        return backendDeleteSession(profile, sessionId)
+      }
+
+      throw error
+    })
+
   try {
-    await host.request('session.delete', { profile, session_id: sessionId })
+    await requestDelete()
   } catch (error) {
     // Already gone from core: the row is the pane's own. Drop the record and
     // call it done instead of reporting a failure for a row that cannot die.
@@ -6644,7 +6693,7 @@ async function deleteSessionEntry(entry) {
     await closeSessionForDelete(profile, { live: await liveSessionRows(), openId, storedId: sessionId })
 
     try {
-      await host.request('session.delete', { profile, session_id: sessionId })
+      await requestDelete()
     } catch (retryError) {
       if (!isNotFound(retryError)) {
         throw retryError

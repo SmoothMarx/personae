@@ -22,9 +22,16 @@ snippet, timestamp, source and model — no tool output, no context blobs. An
 empty ``q`` returns nothing rather than the whole table, and a broken store
 returns an error object instead of a 500.
 
+Deleting a session (2.22.0)
+---------------------------
+``POST /delete`` runs ``hermes -p <profile> sessions delete <id> --yes`` on this
+host: 1.0 stopped serving ``session.delete`` to a remote desktop client, and the
+canonical ``session.prune`` that replaced it requires the operator identity such
+a client is not given. One id per call, profile name validated, nothing batched.
+
 Shared UI state (0.2.0 — Personae Mobile 0.6.0)
 -----------------------------------------------
-``GET/PUT /state`` is the one WRITE this backend has: the pane's *shared* layout
+``GET/PUT /state`` is the other WRITE this backend has: the pane's *shared* layout
 prefs (sort, manual order, sections, per-profile groups, colours, hidden,
 Apropos) so the desktop pane and the phone show the same roster. Entry-wise
 last-writer-wins by ``rev`` with tombstones; device-local keys are refused by
@@ -35,7 +42,10 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import re
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -85,14 +95,88 @@ async def health() -> Dict[str, Any]:
     return {
         "ok": True,
         "plugin": "personae",
-        "version": "2.12.5",
+        "version": "2.22.0",
         "readOnly": False,
         "resolve": True,
         "state": True,
         "title": False,  # renames ride the session.title RPC now (no store writes here)
+        "delete": True,  # POST /delete: the CLI door, used when the gateway has no session.delete
         "search_roles": True,
         "search_titles": True,
     }
+
+
+def _hermes_argv(profile: str, session_id: str) -> List[str]:
+    """The CLI invocation that deletes one stored session of one profile.
+
+    The console script when this host has it, else the same entry point through
+    THIS interpreter (a dashboard plugin can be loaded by a venv whose bin/ is
+    not on the service's PATH).
+    """
+    args = ["-p", profile, "sessions", "delete", session_id, "--yes"]
+    exe = shutil.which("hermes")
+    if exe:
+        return [exe, *args]
+
+    return [sys.executable, "-c", "import sys;from hermes_cli.main import main;sys.exit(main())", *args]
+
+
+@router.post("/delete")
+async def delete_session(request: Request) -> JSONResponse:
+    """Delete ONE stored session, in the profile that owns it.
+
+    1.0 does not serve ``session.delete`` over the gateway protocol it gives a
+    remote desktop client (``-32601 unknown method``), and the canonical
+    ``session.prune`` that replaced it demands the operator identity such a
+    client does not have. The door that stayed open on every install is the CLI:
+    ``hermes -p <profile> sessions delete <id> --yes``.
+
+    Narrow on purpose: one id per call, the profile name validated against the
+    same pattern the read routes use (no path, no traversal), and the id
+    restricted to the characters a session id is made of. No batch, no prune, no
+    "delete everything older than" — those are not this pane's business.
+    """
+    try:
+        payload = await request.json()
+    except (ValueError, UnicodeDecodeError):
+        return JSONResponse({"error": "bad_request", "detail": "body must be JSON"}, status_code=400)
+
+    profile = str((payload or {}).get("profile") or "").strip()
+    session_id = str((payload or {}).get("session_id") or "").strip()
+
+    if not _PROFILE_NAME.match(profile):
+        return JSONResponse({"error": "bad_request", "detail": "unknown profile"}, status_code=400)
+
+    if not re.match(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$", session_id):
+        return JSONResponse({"error": "bad_request", "detail": "bad session id"}, status_code=400)
+
+    if _state_db_path(profile) is None:
+        return JSONResponse({"error": "bad_request", "detail": "no store for that profile"}, status_code=400)
+
+    env = {**os.environ, "HERMES_HOME": str(_root_home())}
+
+    try:
+        done = subprocess.run(
+            _hermes_argv(profile, session_id),
+            capture_output=True,
+            env=env,
+            text=True,
+            timeout=180,
+        )
+    except FileNotFoundError:
+        return JSONResponse({"error": "no_cli", "detail": "hermes CLI not found on this host"}, status_code=503)
+    except subprocess.TimeoutExpired:
+        return JSONResponse({"error": "timeout", "detail": "delete timed out"}, status_code=504)
+
+    output = ((done.stdout or "") + (done.stderr or "")).strip()
+    # The CLI's success line is the only proof it removed something: a refusal
+    # (live session, unknown id) exits non-zero and prints why.
+    ok = done.returncode == 0 and "Deleted session" in output
+
+    return JSONResponse(
+        {"ok": ok, "detail": output[-400:].strip(), "code": done.returncode},
+        status_code=200 if ok else 409,
+    )
 
 
 @router.get("/state")
