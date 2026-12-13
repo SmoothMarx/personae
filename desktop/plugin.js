@@ -566,7 +566,7 @@ const AVATAR_ROW_SIZE = 20
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.19.2'
+const BUILD = '2.20.0'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 13
@@ -667,6 +667,13 @@ const AVATAR_SIZE = 44
 /** The pane's floor. The app lets a pane be dragged to 80px, which no roster can
  *  survive; 200px is the width this layout is DESIGNED against (a 44px face +
  *  the tightest useful text column), on top of core's own `MIN_PANE_PX`. */
+//  The pane's own id. It was `pane` until 2.20.0 and the rename is LOAD-BEARING:
+//  a saved layout only adopts a pane that is MISSING from it, so every earlier
+//  dock change (sessions/right in 2.18.1, workspace/left in 2.18.3) kept the old
+//  placement for anyone who never reset the layout — which is why the column
+//  still behaved like a tab. A new id is missing by definition, so the column is
+//  adopted with the placement below on the next load.
+const PANE_ID = `${ID}:column`
 const MIN_PANE_WIDTH = '200px'
 const AVATAR_RADIUS = '22%'
 /** The rail's list gutter, from `roster-pane-content.tsx`. */
@@ -5490,6 +5497,16 @@ const INTENT_OPEN = { ...CREATED_OPEN, expectHistory: true }
 function openSession(storedId, profile, intent, options = {}) {
   const base = intent ? { intent } : { expectHistory: true }
   const payload = { ...base, ...options, profile }
+
+  //  Opening a chat from Personae must not take Personae away (the user,
+  //  2026-12-11: "when clicking on a session, the personae tab should remain
+  //  visible, it shouldn't collapse when opening the chat page"). The reveal
+  //  comes FIRST, so the column is already there when the route changes — a
+  //  reveal after the navigation would flash the chat alone and then push the
+  //  layout sideways.
+  if (typeof host.revealPane === 'function') {
+    host.revealPane(PANE_ID)
+  }
 
   return host.openSession(String(storedId), payload)
 }
@@ -18146,7 +18163,7 @@ function migrateLegacyStorage() {
  *  own there, so the fallback says where it is instead of pretending it opened. */
 function revealRosterPane(t) {
   if (typeof host.revealPane === 'function') {
-    host.revealPane(`${ID}:pane`)
+    host.revealPane(PANE_ID)
 
     return true
   }
@@ -18581,7 +18598,7 @@ export default {
     // rather than a tenant of it: collapsing Chats hides Chats only. `placement:
     // 'left'` stays as the fallback for a layout with no `workspace` pane.
     ctx.register({
-      id: 'pane',
+      id: 'column',
       area: 'panes',
       title: 'Personae',
       data: {
@@ -18610,7 +18627,12 @@ export default {
     ctx.register({
       id: 'roster-nav',
       area: SIDEBAR_NAV_AREA,
-      order: 10,
+      //  The nav list is sorted by each contribution's `order` (lowest first), so
+      //  this one number is where the row sits: -2000 puts Personae above every
+      //  plugin row this machine ships (home-dashboard registers -1000). Core
+      //  rows (New session, Capabilities, Messaging…) are not part of that sort.
+      //  Raise it — e.g. 10 — to let the other plugins sit above Personae.
+      order: -2000,
       data: { codicon: 'organization', label: 'Personae', path: '/personae' }
     })
 
@@ -18648,7 +18670,7 @@ export default {
     })
 
     if (typeof host.paneVisibility === 'function') {
-      const $visible = host.paneVisibility(`${ID}:pane`)
+      const $visible = host.paneVisibility(PANE_ID)
       let disposeRoutines = null
 
       const syncRoutines = visible => {

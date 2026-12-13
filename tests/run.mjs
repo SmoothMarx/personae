@@ -382,8 +382,8 @@ const revealedBeforeReveal = h.revealed.length
 palette.data?.run?.()
 
 check(
-  'running it reveals THIS plugin\'s pane (personae:pane), not a page and not a new tab',
-  h.revealed.slice(revealedBeforeReveal).join(',') === 'personae:pane',
+  'running it reveals THIS plugin\'s column (personae:column), not a page and not a new tab',
+  h.revealed.slice(revealedBeforeReveal).join(',') === 'personae:column',
   h.revealed.slice(revealedBeforeReveal).join(',') || 'nothing revealed'
 )
 
@@ -402,13 +402,13 @@ check(
   `${titleTool.area} / ${statusItem.area}`
 )
 check(
-  'both launchers reveal personae:pane',
+  'both launchers reveal personae:column',
   (() => {
     const before = h.revealed.length
 
     titleTool.data?.onSelect?.()
 
-    return h.revealed.slice(before).join(',') === 'personae:pane'
+    return h.revealed.slice(before).join(',') === 'personae:column'
   })(),
   (h.revealed || []).join(',')
 )
@@ -441,7 +441,7 @@ check(
   JSON.stringify(h.requests.slice(-3))
 )
 
-const pane = contributions.find(c => c.id === 'pane') || {}
+const pane = contributions.find(c => c.id === 'column') || {}
 
 check('contribution area is "panes"', pane.area === 'panes', `got ${pane.area}`)
 check('the tab keeps the plugin name', pane.title === 'Personae', `got ${pane.title}`)
@@ -458,7 +458,7 @@ check(
   contributions.filter(c => c.area === 'panes').map(c => c.id).join(', ')
 )
 check(
-  'placement is left / 280px, with a 200px floor — and docked right of sessions so it is a COLUMN',
+  'placement is left / 280px, with a 200px floor — and anchored to workspace/left so it is a COLUMN, under an id a stale layout cannot keep',
   pane.data?.placement === 'left' &&
     pane.data?.width === '280px' &&
     pane.data?.minWidth === '200px' &&
@@ -471,6 +471,34 @@ check(
     pane.data?.dock?.pos === 'left',
   JSON.stringify(pane.data)
 )
+// ── 1c. the column travels with the chat ────────────────────────────────────
+// Opening a chat used to leave the roster behind: the click navigated, the route
+// changed, and the column the user was reading from simply went away.
+check(
+  'a session opened from Personae takes the column with it, in the same click',
+  (() => {
+    const src = readFileSync(new URL('./plugin.js', import.meta.url), 'utf8')
+    const start = src.indexOf('function openSession(storedId')
+    const body = start < 0 ? '' : src.slice(start, start + 900)
+    const reveal = body.indexOf('host.revealPane(PANE_ID)')
+    const open = body.indexOf('host.openSession(')
+
+    return start >= 0 && reveal > 0 && open > reveal
+  })(),
+  'the reveal must come BEFORE the navigation, or the layout flashes chat-only'
+)
+
+// ── 1d. the row's place in the sidebar ──────────────────────────────────────
+// The nav list is sorted by each contribution's `order`, lowest first — so one
+// number is the whole answer to "put Personae on top".
+check(
+  'the sidebar row asks for the top of the plugin rows (a negative order)',
+  (contributions.find(c => c.id === 'roster-nav') || {}).area === 'sidebar.nav' &&
+    typeof (contributions.find(c => c.id === 'roster-nav') || {}).order === 'number' &&
+    (contributions.find(c => c.id === 'roster-nav') || {}).order < 0,
+  JSON.stringify(contributions.find(c => c.id === 'roster-nav'))
+)
+
 check(
   'storage was read for the group + toast prefs',
   h.i18n.paneTitle === 'Personae' && typeof ctx.storage.get === 'function',
