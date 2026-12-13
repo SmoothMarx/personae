@@ -351,6 +351,7 @@ check(
     return (
       hop.length > 0 &&
       hop.includes('host.revealPane(PANE_ID)') &&
+      hop.includes('host.togglePane(PANE_ID)') &&
       hop.includes('window.history.back()') &&
       hop.includes('return null') &&
       !src.includes('function PersonaePage')
@@ -458,7 +459,7 @@ check(
 )
 check(
   'placement is MAIN (a column beside the chat, never a tab in the chats zone) / 280px / 200px floor',
-  pane.data?.placement === 'main' &&
+  pane.data?.placement === 'main' && pane.data?.strip === false &&
     pane.data?.width === '280px' &&
     pane.data?.minWidth === '200px' &&
     // The dock anchor must be `workspace`, not `sessions`: anchored to the

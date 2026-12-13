@@ -566,7 +566,7 @@ const AVATAR_ROW_SIZE = 20
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.22.1'
+const BUILD = '2.23.0'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 13
@@ -18308,7 +18308,12 @@ function RosterReveal() {
 
     stepped.current = true
 
-    if (typeof host.revealPane === 'function') {
+    // A TOGGLE when the host has one (2.23.0's `togglePane`): the row puts the
+    // column away and brings it back. Older desktops only reveal, and the row
+    // then behaves as it did before — one door, no lie about a second one.
+    if (typeof host.togglePane === 'function') {
+      host.togglePane(PANE_ID)
+    } else if (typeof host.revealPane === 'function') {
       host.revealPane(PANE_ID)
     }
 
@@ -18690,6 +18695,9 @@ export default {
         dock: { pane: 'workspace', pos: 'left' },
         hideOnly: true,
         minWidth: MIN_PANE_WIDTH,
+        //  No tab strip: a column has no siblings to switch between, and core's
+        //  zone chrome is drawn for panes that do. Old desktops ignore the key.
+        strip: false,
         //  'main', NOT 'left'. `placement: 'left'` is the LEFT ZONE — the one the
         //  Chats column lives in — so the roster was adopted INTO that group as a
         //  tab beside Chats: clicking a session fronted the group and what came up
