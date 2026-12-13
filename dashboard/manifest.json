@@ -3,7 +3,7 @@
   "label": "Personae",
   "description": "Personae's own backend: cross-device sync and session-body search for the desktop roster. Opens each profile's state.db read-only and serves /api/plugins/personae/*; it has no tab of its own.",
   "icon": "Users",
-  "version": "2.20.0",
+  "version": "2.21.0",
   "tab": {
     "hidden": true
   },

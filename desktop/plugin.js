@@ -148,7 +148,7 @@ import {
   useQuery,
   useValue
 } from '@hermes/plugin-sdk'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { jsx, jsxs } from 'react/jsx-runtime'
 
 // ── BEGIN vendored markdown-text.js (sha256 d68979838c656d2d0e570495e815c088d3e7cd7f59ded38193a9f8f6cdc1a0da) — edit shared/markdown-text.js, then run scripts/vendor-markdown-text.sh ──
@@ -566,7 +566,7 @@ const AVATAR_ROW_SIZE = 20
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.20.0'
+const BUILD = '2.21.0'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 13
@@ -5793,19 +5793,30 @@ function archiveSessionEntry(entry) {
  *  this pane exists. A call that rejects (the runtime was already gone, the
  *  profile refused) is COUNTED as failed, never folded into a cheerful total. */
 async function runOverSessions(sessions, send) {
-  const settled = await Promise.all(
-    (sessions || []).map(entry =>
-      Promise.resolve()
-        .then(() => send(entry))
-        .then(
-          () => true,
-          () => false
-        )
-    )
-  )
+  //  The REASON must survive the batch. This used to answer `false` for a refusal,
+  //  which the caller could only report as "Delete failed" — a message with no
+  //  information in it (the user, 2026-12-13: "when trying to delete, it shows
+  //  'delete failed'"). A batch keeps the FIRST reason and the caller shows it.
+  let firstError = ''
+
+  const one = entry =>
+    Promise.resolve()
+      .then(() => send(entry))
+      .then(
+        () => true,
+        error => {
+          if (!firstError) {
+            firstError = String(error?.message || error || 'refused')
+          }
+
+          return false
+        }
+      )
+
+  const settled = await Promise.all((sessions || []).map(one))
   const done = settled.filter(Boolean).length
 
-  return { done, failed: settled.length - done }
+  return { done, failed: settled.length - done, firstError }
 }
 
 /** Rename one session. Empty names are refused outright.
@@ -8057,13 +8068,24 @@ function SessionRow({
         // ONE chain delete per target: a live session may be registered under its
         // runtime id while the stored id is what `session.delete` refuses on, and
         // a compaction can put an ancestor back — the chain walk owns both.
-        const { done: removed, failed: refused } = await runOverSessions(targets, deleteSessionChain)
+        const { done: removed, failed: refused, firstError: reason } = await runOverSessions(targets, deleteSessionChain)
 
         if (!removed && refused) {
-          failed = refused === 1 ? 'Delete failed' : `${refused} could not be deleted`
+          const why = String(reason || '').trim()
+
+          if (why) {
+            console.error('[personae] delete refused: ' + why)
+          }
+
+          failed = refused === 1
+            ? `Delete failed${why ? ` — ${why}` : ''}`
+            : `${refused} could not be deleted${why ? ` — ${why}` : ''}`
         }
       } catch (error) {
         failed = String(error?.message || error || 'Delete failed')
+        //  Log the reason as well as showing it: a batch refusal is otherwise gone
+        //  the moment the strip closes, and "delete failed" is not a diagnosis.
+        console.error('[personae] delete refused: ' + failed)
         host.notifyError?.(failed)
       }
 
@@ -17730,10 +17752,9 @@ function MessengerPane() {
         rows: (rows || []).length
       })
 
-      if (line !== railDotProbeLast) {
-        railDotProbeLast = line
-        console.error('[personae] rail dots ' + line)
-      }
+      // No console line here any more: it wrote a 400-character JSON blob into
+      // the app's log on every dot change, which is a diagnostic, not a feature.
+      railDotProbeLast = line
     }
 
     body = jsxs('div', {
@@ -18173,72 +18194,48 @@ function revealRosterPane(t) {
   return false
 }
 
-/** THE PERSONAE PAGE — the roster as a DESTINATION, opened from the sidebar row.
+/** THE PERSONAE ROW'S DOOR — reveal the column, then step back.
  *
  *  `sidebar.nav` can only navigate (payload `{ codicon, label, path }`, routes.ts:143),
- *  and a pane cannot be navigated to at all: it lives in the layout tree, so
- *  "open Personae" from the sidebar always meant "go somewhere and hope the pane
- *  is there". 2.18.4's hop navigated and stepped straight back, which was honest
- *  but made the row a no-op on a layout where the column was already down.
+ *  so "Personae" in the sidebar exercises a route. That route exists for exactly one
+ *  frame: it reveals the roster column and returns to whatever the user was reading.
  *
- *  A `routes` page is addressable — `/personae` — so the row now has a real
- *  destination. The page shows exactly what the column shows, side by side: the
- *  profile rail and the session list (both are `MessengerPane`'s own body, drawn
- *  in a fixed column so the list keeps the width it was tuned for), and an empty
- *  panel to its right for the conversation the user is about to open.
+ *  Why not a toggle (the user, 2026-12-13: "clicking the Personae plug-in button should
+ *  reveal/hide the Personae Pane"): the plugin SDK exposes `revealPane` and
+ *  `undismissPane` — a way in, not a way out. There is no `hidePane`, so a contributed
+ *  button cannot put the column away again. The pane's own ✕ is that door (`hideOnly`),
+ *  and core remembers it.
  *
- *  This is NOT the 2.15.0 page that covered the chat: nothing here claims the
- *  transcript. The pane still exists for roster-beside-chat; this is the other
- *  door, for "take me to Personae". */
-function PersonaePage() {
-  const roster = useQuery({ queryKey: ROSTER_KEY, queryFn: fetchRoster, staleTime: 5000 })
-  const rows = roster.data || []
-  const profiles = rows.length
+ *  Why not a page (2.19.0): a page renders INSIDE the workspace pane, so it stood where
+ *  the conversation goes and, being a navigation, it carried the user off the chat they
+ *  were reading. The column is the surface; the row summons it.
+ */
+function RosterReveal() {
+  const stepped = useRef(false)
 
-  return jsxs('div', {
-    'data-personae-page': '',
-    className: 'flex h-full min-h-0 w-full min-w-0',
-    children: [
-      jsx(
-        'div',
-        {
-          className: 'flex h-full min-h-0 min-w-0 shrink-0 flex-col',
-          style: { borderRight: '1px solid var(--ui-border)', width: '360px' },
-          children: jsx(MessengerPane, {})
-        },
-        'column'
-      ),
-      jsxs(
-        'div',
-        {
-          className: 'flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-2 text-center',
-          children: [
-            jsx('div', { className: 'text-muted-foreground', children: jsx(Codicon, { name: 'organization' }) }, 'glyph'),
-            jsxs('div', {
-              className: 'flex flex-col gap-1',
-              children: [
-                // the class check reads a className to the end of its LINE, so
-                // `children:` must not share that line with it
-                jsx(
-                  'div',
-                  {
-                    className: 'text-sm',
-                    children: 'Personae'
-                  },
-                  'title'
-                ),
-                jsx('div', {
-                  className: 'text-xs text-muted-foreground',
-                  children: `${profiles} profiles · pick a profile, then a session`
-                }, 'hint')
-              ]
-            }, 'copy')
-          ]
-        },
-        'rest'
-      )
-    ]
-  })
+  useLayoutEffect(() => {
+    if (stepped.current) {
+      return
+    }
+
+    stepped.current = true
+
+    if (typeof host.revealPane === 'function') {
+      host.revealPane(PANE_ID)
+    }
+
+    try {
+      if (window.history.length > 1) {
+        window.history.back()
+      } else {
+        host.navigate?.('/')
+      }
+    } catch {
+      // a shell with no history still revealed the column, which is the point
+    }
+  }, [])
+
+  return null
 }
 
 /** The launchers' glyph: the roster's icon, and how many sessions are waiting.
@@ -18605,7 +18602,13 @@ export default {
         dock: { pane: 'workspace', pos: 'left' },
         hideOnly: true,
         minWidth: MIN_PANE_WIDTH,
-        placement: 'left',
+        //  'main', NOT 'left'. `placement: 'left'` is the LEFT ZONE — the one the
+        //  Chats column lives in — so the roster was adopted INTO that group as a
+        //  tab beside Chats: clicking a session fronted the group and what came up
+        //  was Chats (the user, 2026-12-13: "now it's opening the Chats column when
+        //  clicking on a session"). The workspace zone is the chat's own zone, and
+        //  a `left` dock there is a sibling column, which is what a column means.
+        placement: 'main',
         width: '280px'
       },
       render: () => jsx(MessengerPane, {})
@@ -18621,7 +18624,7 @@ export default {
       area: ROUTES_AREA,
       title: 'Personae',
       data: { path: '/personae' },
-      render: () => jsx(PersonaePage, {})
+      render: () => jsx(RosterReveal, {})
     })
 
     ctx.register({
