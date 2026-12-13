@@ -80,9 +80,10 @@ Copy `desktop/plugin.js` into `<hermes home>/desktop-plugins/personae/`, then re
 ### Requirements
 - **Hermes Desktop.** Plugins are loaded by the app — not by the CLI or the gateway.
 - Optional: the built-in **Bots** tab, whose profile store Personae shares.
-- Optional: a backend of its own (`dashboard/plugin_api.py` on the machine that serves
-  the app — `/api/plugins/personae/*`). It carries cross-device sync and server-side
-  message-body search. Without it the pane is fully usable and **local-only**: sync
+- Optional: a backend of its own (`dashboard/plugin_api.py`, declared in
+  `dashboard/manifest.json` — an API-only entry with no tab — on the machine that serves
+  the app, at `/api/plugins/personae/*`). It carries cross-device sync and server-side
+  message-body search, and opens each profile's `state.db` **read-only**. Without it the pane is fully usable and **local-only**: sync
   switches itself off on the first `404` and body search falls back to the session
   metadata the RPC surface already gives it — never an error, never a retry loop.
 

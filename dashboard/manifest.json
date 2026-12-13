@@ -1,0 +1,11 @@
+{
+  "name": "personae",
+  "label": "Personae",
+  "description": "Personae's own backend: cross-device sync and session-body search for the desktop roster. Opens each profile's state.db read-only and serves /api/plugins/personae/*; it has no tab of its own.",
+  "icon": "Users",
+  "version": "2.19.2",
+  "tab": {
+    "hidden": true
+  },
+  "api": "plugin_api.py"
+}

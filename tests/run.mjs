@@ -278,6 +278,34 @@ const ctx = {
 plugin.register(ctx)
 
 check('plugin id is the folder name', plugin.id === 'personae', `got ${plugin.id}`)
+
+// The catalog reads plugin.yaml; the loader reads dashboard/manifest.json for the
+// backend's identity. Two files, one identity — drift between them is how a backend
+// ends up mounted under a name that nothing enables.
+check(
+  'the dashboard manifest names the same plugin at the same version, with an API and no tab of its own',
+  (() => {
+    // the runner copies this file into tests/work/, so walk up until the repo root answers
+    const repoText = rel => {
+      for (const up of ['../', '../../']) {
+        try {
+          return readFileSync(new URL(up + rel, import.meta.url), 'utf8')
+        } catch {}
+      }
+      throw new Error(`cannot find ${rel}`)
+    }
+    const manifest = JSON.parse(repoText('dashboard/manifest.json'))
+    const yaml = repoText('plugin.yaml')
+    const version = /^version:\s*(\S+)$/m.exec(yaml)?.[1]?.replace(/["']/g, '')
+    return (
+      manifest.name === plugin.id &&
+      manifest.version === version &&
+      manifest.api === 'plugin_api.py' &&
+      manifest.tab?.hidden === true
+    )
+  })(),
+  'dashboard/manifest.json must agree with plugin.yaml'
+)
 check(
   'nine contributions: one reveal action in four areas (palette, keybind, status bar, title bar), ONE pane carrying both views, Scheduled jobs, the chat-empty hero, and the sidebar row with the route behind it',
   contributions.length === 9 &&

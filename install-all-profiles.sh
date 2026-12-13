@@ -69,38 +69,25 @@ place() {
   fi
 }
 
-# Add `- personae` to plugins.enabled, preserving the rest of the file byte for
-# byte (a YAML rewrite would reflow comments this file may not own).
+# Enable by the CLI, not by editing YAML: `hermes plugins enable` writes the
+# exact key the loader reads, in the shape the app itself produces, and leaves
+# the rest of the file alone. Hand-writing a plugins.enabled block was the only
+# way this script could disagree with `hermes plugins list`.
 enable() {
-  local cfg="$1"
-  python3 - "$cfg" "$NAME" "$DRY" <<'PY'
-import re, sys
-path, name, dry = sys.argv[1], sys.argv[2], sys.argv[3] == "1"
-text = open(path, encoding="utf-8").read()
-if re.search(r"(?m)^\s*-\s*%s\s*$" % re.escape(name), text):
-    print("  config        ok (enabled)"); raise SystemExit
-m = re.search(r"(?m)^plugins:\n(?:.*\n)*?[ \t]+enabled:\n", text)
-if not m:
-    block = "plugins:\n  enabled:\n    - %s\n" % name
-    if dry: print("  config        would add a plugins.enabled block")
-    else:
-        open(path, "a", encoding="utf-8").write(("\n" if text and not text.endswith("\n") else "") + block)
-        print("  config        added plugins.enabled block")
-    raise SystemExit
-start, i, lines = m.end(), 0, text[m.end():].split("\n")
-head = []
-while i < len(lines) and re.match(r"^[ \t]+-\s", lines[i]):
-    head.append(lines[i]); i += 1
-head.append("    - %s" % name)
-out = text[:start] + "\n".join(head + lines[i:])
-if dry: print("  config        would enable")
-else:
-    open(path, "w", encoding="utf-8").write(out)
-    print("  config        enabled")
-PY
+  local label="$1"
+  if [ "$DRY" -eq 1 ]; then
+    say "  config        would run: hermes -p $label plugins enable $NAME"
+    return 0
+  fi
+  if hermes -p "$label" plugins enable "$NAME" >/dev/null 2>&1; then
+    say "  config        enabled (hermes -p $label plugins enable $NAME)"
+  else
+    say "  config        NOT enabled — run: hermes -p $label plugins enable $NAME"
+    failed=$((failed+1))
+  fi
 }
 
-installed=0; skipped=0
+installed=0; skipped=0; failed=0
 while IFS= read -r home; do
   cfg="$home/config.yaml"
   label="${home#$HERMES_ROOT/}"; [ "$label" = "$home" ] && label="default"
@@ -109,7 +96,7 @@ while IFS= read -r home; do
   fi
   say "- $label"
   place "$home"
-  enable "$cfg"
+  enable "$label"
   installed=$((installed+1))
 done < <(
   { echo "$HERMES_ROOT"; find "$HERMES_ROOT/profiles" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort; } | while read -r h; do
@@ -119,7 +106,7 @@ done < <(
 )
 
 say ""
-say "$installed profile(s) installed, $skipped skipped."
+say "$installed profile(s) installed, $skipped skipped, $failed not enabled."
 if [ "$DRY" -eq 0 ]; then
   say "restart the process that mounts plugin routers so the route exists:"
   say "  systemctl --user restart hermes-serve    # dashboard backend"
