@@ -12076,11 +12076,15 @@ check(
 )
 
 
-// ── 2.12.14: the two doors must agree, and an empty answer is not an answer ──
+// ── 2.12.14, reversed 2026-12-16: the doors do NOT agree, and zero is an answer ──
+// The other door (`session.list {profile}`) answers with the SERVING profile's
+// rows on 1.0, so falling through on a zero painted default's conversations under
+// every quiet profile's name. The backend read the profile's own store: believe it.
 check(
-  'an EMPTY backend answer asks the other door instead of erasing the profile',
-  /if \(!data\.sessions\.length\) \{[\s\S]{0,400}?return null/.test(SRC),
-  '`[]` is truthy in JS, so an empty answer still wins over the RPC page'
+  'a ZERO from the backend is the answer — the RPC door is not asked to second-guess it',
+  /if \(!data\.sessions\.length\) \{[\s\S]{0,500}?return \[\]/.test(SRC) &&
+    !/if \(!data\.sessions\.length\) \{[\s\S]{0,500}?return null/.test(SRC),
+  'an empty backend answer must stay empty, never fall through to a cross-profile RPC page'
 )
 
 check(

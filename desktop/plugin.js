@@ -566,7 +566,7 @@ const AVATAR_ROW_SIZE = 20
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.23.0'
+const BUILD = '2.23.1'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 13
@@ -7452,16 +7452,22 @@ async function listConversations(profile, limit = SESSIONS_FILL_CAP, { force = f
     return null
   }
 
-  // An EMPTY answer is not an answer. `[]` is truthy, so it used to win over the
-  // RPC page outright: every profile the backend's deny list emptied drew nothing,
-  // however many conversations the RPC could name. Empty means "ask the other
-  // door" (the RPC is authoritative for an empty profile too: it says zero as well).
+  // ZERO IS AN ANSWER. The backend reads THIS profile's own store and says
+  // "nothing"; the fallback door (`session.list {profile}`) does not scope by
+  // profile on 1.0 — it answers with the SERVING profile's rows — so treating a
+  // zero as "ask the other door" painted the serving profile's conversations
+  // under every quiet profile's name. That is the whole of the "every profile
+  // shows 'Fix 4001 error and update Android layout'" report (2026-12-16):
+  // archivist answered 0 here, fell through to the RPC, and drew default's 31
+  // rows wearing archivist's label. Trust the door that read the store.
   if (!data.sessions.length) {
     if (DEBUG_PROFILE_PROBE) {
       console.error('[personae] empty conversations door ' + JSON.stringify({ profile, reply: Object.keys(data || {}) }))
     }
 
-    return null
+    conversationsCache.set(key, { at: Date.now(), rows: [] })
+
+    return []
   }
 
   const rows = data.sessions.filter(
