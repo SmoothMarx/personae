@@ -566,7 +566,7 @@ const AVATAR_ROW_SIZE = 20
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.23.1'
+const BUILD = '2.23.5'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 13
@@ -7256,6 +7256,8 @@ async function resolvedMemberRows(profile, ids) {
  *  The page is as small as it has always been unless something this profile
  *  filed or linked is missing from it, in which case it widens — a few requests
  *  at most, and none at all for a profile with no groups and no links. */
+const sessionOrigin = new Map()
+
 async function listProfileSessions(profile, pageSize = SESSIONS_PER_PROFILE) {
   const wanted = wantedSessionIds(profile)
   const page = async limit => {
@@ -7264,6 +7266,8 @@ async function listProfileSessions(profile, pageSize = SESSIONS_PER_PROFILE) {
     const complete = await listConversations(profile, limit)
 
     if (complete) {
+      sessionOrigin.set(profile, `backend:${complete.length}`)
+
       return { count: complete.length, sessions: complete }
     }
 
@@ -7320,6 +7324,8 @@ async function listProfileSessions(profile, pageSize = SESSIONS_PER_PROFILE) {
         return { count: salvaged.length, sessions: salvaged }
       }
     }
+
+    sessionOrigin.set(profile, `rpc:${raw.length}`)
 
     return { count: raw.length, sessions: listedSessionRows(raw) }
   }
@@ -7428,9 +7434,17 @@ async function listConversations(profile, limit = SESSIONS_FILL_CAP, { force = f
   let data
 
   try {
-    data = await rest(
-      `/conversations?profile=${encodeURIComponent(profile)}&limit=${Number(limit) || SESSIONS_FILL_CAP}`
-    )
+    // The desktop scopes a request to its ACTIVE profile and answers a
+    // `?profile=` that disagrees with 403 — or drops it and serves the active
+    // store. The path form is not the scope's to rewrite (backend 2.23.5+).
+    const tail = `limit=${Number(limit) || SESSIONS_FILL_CAP}`
+
+    try {
+      data = await rest(`/conversations/${encodeURIComponent(profile)}?${tail}`)
+    } catch (routeMiss) {
+      // An older backend answers the path form 404; the query form is what it has.
+      data = await rest(`/conversations?profile=${encodeURIComponent(profile)}&${tail}`)
+    }
   } catch (error) {
     doorRefusals.set(String(profile), String(error?.message || error))
 
@@ -7571,7 +7585,8 @@ async function refreshSessions(names, pageSize = SESSIONS_PER_PROFILE) {
               name,
               {
                 count: Array.isArray(page) ? page.length : (page?.count ?? 0),
-                first: (Array.isArray(page) ? page[0]?.id : page?.sessions?.[0]?.id) || '-'
+                first: (Array.isArray(page) ? page[0]?.id : page?.sessions?.[0]?.id) || '-',
+                src: sessionOrigin.get(name) || '?'
               }
             ])
           )

@@ -95,7 +95,7 @@ async def health() -> Dict[str, Any]:
     return {
         "ok": True,
         "plugin": "personae",
-        "version": "2.23.1",
+        "version": "2.23.5",
         "readOnly": False,
         "resolve": True,
         "state": True,
@@ -587,6 +587,19 @@ async def conversations(
             break
 
     return {"profile": profile, "count": len(out), "sessions": out}
+
+
+@router.get("/conversations/{profile}")
+async def conversations_for_profile(profile: str, limit: int = Query(200, ge=1, le=500)) -> Dict[str, Any]:
+    """The same list, with the profile in the PATH instead of the query.
+
+    The desktop client scopes every request to its ACTIVE profile and refuses a
+    `?profile=` that disagrees with that scope (403 profile_scope_mismatch) — and
+    the query it strips on the way answers the serving profile instead. So the
+    one profile this pane is asking about has to travel somewhere the scope does
+    not own: the path.
+    """
+    return await conversations(profile=profile, limit=limit)
 
 
 @router.get("/search")
