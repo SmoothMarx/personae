@@ -566,7 +566,7 @@ const AVATAR_ROW_SIZE = 20
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.23.6'
+const BUILD = '2.23.7'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 13
@@ -18708,8 +18708,13 @@ export default {
         dock: { pane: 'workspace', pos: 'left' },
         hideOnly: true,
         minWidth: MIN_PANE_WIDTH,
-        //  No tab strip: a column has no siblings to switch between, and core's
-        //  zone chrome is drawn for panes that do. Old desktops ignore the key.
+        //  No tab strip on THIS zone. `headerVeto` is the shipped desktop's own
+        //  chrome flag (paneChrome(data).headerVeto -> resolveTabStripVisible
+        //  false -> the zone is a PAGE): the strip stands down while this pane
+        //  is the active one, and the main chat page's own strip is a different
+        //  zone and untouched. `strip: false` stays for the local core branch
+        //  that reads it; shipped builds ignore it.
+        headerVeto: true,
         strip: false,
         //  'main', NOT 'left'. `placement: 'left'` is the LEFT ZONE — the one the
         //  Chats column lives in — so the roster was adopted INTO that group as a
