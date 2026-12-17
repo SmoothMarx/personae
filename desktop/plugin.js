@@ -566,7 +566,7 @@ const AVATAR_ROW_SIZE = 20
 /** Rendered in the toolbar: the only proof of WHICH bytes the app is running.
  *  A pane that has been silently running a stale build looks exactly like a
  *  broken feature, and that mistake has cost this file three rounds. */
-const BUILD = '2.23.5'
+const BUILD = '2.23.6'
 /** The picture at the head of a single-profile group box. Smaller than a row's:
  *  it labels a section, it is not the row you are scanning. */
 const AVATAR_HEAD_SIZE = 13
@@ -7434,17 +7434,9 @@ async function listConversations(profile, limit = SESSIONS_FILL_CAP, { force = f
   let data
 
   try {
-    // The desktop scopes a request to its ACTIVE profile and answers a
-    // `?profile=` that disagrees with 403 — or drops it and serves the active
-    // store. The path form is not the scope's to rewrite (backend 2.23.5+).
-    const tail = `limit=${Number(limit) || SESSIONS_FILL_CAP}`
-
-    try {
-      data = await rest(`/conversations/${encodeURIComponent(profile)}?${tail}`)
-    } catch (routeMiss) {
-      // An older backend answers the path form 404; the query form is what it has.
-      data = await rest(`/conversations?profile=${encodeURIComponent(profile)}&${tail}`)
-    }
+    data = await rest(
+      `/conversations?profile=${encodeURIComponent(profile)}&limit=${Number(limit) || SESSIONS_FILL_CAP}`
+    )
   } catch (error) {
     doorRefusals.set(String(profile), String(error?.message || error))
 

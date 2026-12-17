@@ -12089,12 +12089,6 @@ check(
 // rows on 1.0, so falling through on a zero painted default's conversations under
 // every quiet profile's name. The backend read the profile's own store: believe it.
 check(
-  'the profile travels in the PATH — a `?profile=` is the desktop scope\'s to drop or refuse',
-  /rest\(`\/conversations\/\$\{encodeURIComponent\(profile\)\}/.test(SRC),
-  'the pane must ask /conversations/<profile>: the desktop answers a conflicting ?profile= 403'
-)
-
-check(
   'a ZERO from the backend is the answer — the RPC door is not asked to second-guess it',
   /if \(!data\.sessions\.length\) \{[\s\S]{0,500}?return \[\]/.test(SRC) &&
     !/if \(!data\.sessions\.length\) \{[\s\S]{0,500}?return null/.test(SRC),

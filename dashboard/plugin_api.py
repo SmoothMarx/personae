@@ -95,7 +95,7 @@ async def health() -> Dict[str, Any]:
     return {
         "ok": True,
         "plugin": "personae",
-        "version": "2.23.5",
+        "version": "2.23.6",
         "readOnly": False,
         "resolve": True,
         "state": True,
@@ -242,6 +242,23 @@ def _root_home() -> Path:
     home = Path(get_hermes_home()).expanduser()
 
     return home.parent.parent if home.parent.name == "profiles" else home
+
+
+def _ambient_profile() -> str:
+    """The profile this request is SCOPED to, read from the ambient home.
+
+    The gateway consumes `?profile=` for its own scope check and does not pass
+    it to the handler (measured: a cody-scoped ticket asking `?profile=cody`
+    reaches the function with profile == ""), while the handler runs with the
+    requested profile's home bound (`_config_profile_scope`). Reading the name
+    back off get_hermes_home() is what makes an empty query parameter mean
+    "the profile this request is for" instead of "the default store".
+    """
+    from hermes_constants import get_hermes_home
+
+    home = Path(get_hermes_home()).expanduser()
+
+    return home.name if home.parent.name == "profiles" else "default"
 
 
 def _state_db_path(profile: str):
@@ -442,6 +459,8 @@ async def conversations(
     Read-only, public ``SessionDB`` API, same deny-list as every other human-facing
     listing.
     """
+    profile = str(profile or "").strip() or _ambient_profile()
+
     db = None
     try:
         db = _store(profile)
